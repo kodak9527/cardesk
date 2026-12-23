@@ -1372,7 +1372,10 @@ class ScenePage(context: Context) : View(context) {
         val labelSp = if (narrow) TRIP_LABEL_SP_NARROW else TRIP_LABEL_SP
         drawTripCell(canvas, colX[0], rowTop[0], "里程", values[0], cellWS[0], labelSp, valueSp)
         drawTripCell(canvas, colX[1], rowTop[0], "时长", values[1], cellWS[1], labelSp, valueSp)
-        drawTripCell(canvas, colX[0], rowTop[1], "平均油耗", values[2], cellWS[0], labelSp, valueSp)
+        if (context.packageName == "com.cardesk.netal") {
+            drawTripCell(canvas, colX[0], rowTop[1], "电量 / 油量",
+                "${info?.netaEnergy?.batteryPct ?: "--"}% / ${info?.netaEnergy?.fuelPct ?: "--"}%", cellWS[0], labelSp, valueSp)
+        } else drawTripCell(canvas, colX[0], rowTop[1], "平均油耗", values[2], cellWS[0], labelSp, valueSp)
         drawTripCell(canvas, colX[1], rowTop[1], "总里程", values[3], cellWS[1], labelSp, valueSp)
         canvas.restore()
     }
@@ -5145,7 +5148,7 @@ class ScenePage(context: Context) : View(context) {
         text.typeface = Typeface.DEFAULT
         text.textSize = 16f
         text.color = cardTextInk
-        canvas.drawText("续航", x + padX, top + 30f, text)
+        canvas.drawText(if (context.packageName == "com.cardesk.netal") "综合续航" else "续航", x + padX, top + 30f, text)
 
         // 数值 + 单位（窄卡或四位数续航时自动降字号，确保 km 不压右边缘）
         val range = info?.rangeKm?.takeIf { it >= 0 }
@@ -5173,6 +5176,16 @@ class ScenePage(context: Context) : View(context) {
 
         // 油量条 6px（未填充轨道走 chipFill 浅灰底，避免日间白底上画近白轨道看不见）
         val barY = top + 100f
+        if (context.packageName == "com.cardesk.netal") {
+            val e = info?.netaEnergy
+            text.typeface = Typeface.DEFAULT
+            text.textSize = (15f * k).coerceIn(12f,16f)
+            text.textAlign = Paint.Align.LEFT
+            text.color = cardTextInk
+            canvas.drawText(fitText("纯电  ${e?.electricKm ?: "--"} km    燃油  ${e?.fuelKm ?: "--"} km",innerW), x+padX,top+119f,text)
+            canvas.restore()
+            return
+        }
         val barX = x + padX
         val barW = innerW
         fill.color = chipFill()

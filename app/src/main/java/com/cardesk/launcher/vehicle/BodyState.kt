@@ -213,6 +213,7 @@ object BodyState {
      * @param context 车机 Context；给了就顺带把 `IDoorAndWindow` 通道挂上（源2）
      */
     fun resolve(gw: VehicleGateway, signalsReady: Boolean, context: Context? = null): Result {
+        if (gw is NetaLGateway) return gw.body()
         // —— 源1：car_signal 的 6 项（第一档）——
         val items = if (signalsReady) EcarxSignals.bodyItems() else emptyList()
         val allClosedFromSignal = aggregateAllClosed(items)

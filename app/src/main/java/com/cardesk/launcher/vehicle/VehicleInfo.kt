@@ -118,6 +118,7 @@ data class VehicleInfo(
 
     /** 行程1 平均油耗（L/100km）；读不到为 null。 */
     val trip1AvgFuel: Double? = null,
+    val netaEnergy: NetaEnergy? = null,
 )
 
 /**
@@ -248,21 +249,24 @@ fun currentVehicleInfo(): VehicleInfo {
             // 属性通道退成兜底 —— 万一将来它在别的车型上能用。
             val odoSensor = AdaptapiSensors.odometerKm().takeIf { it > 0 }
             val odoProperty = CarBodySignals.readOdometerKm()
-            val odometer = odoSensor ?: odoProperty ?: -1
+            val neta = gw as? NetaLGateway
+            val odometer = neta?.odometer() ?: odoSensor ?: odoProperty ?: -1
             VehicleInfo(
-                rangeKm = range,
+                netaEnergy = neta?.energy(),
+                rangeKm = if (neta != null) neta.rangeKm() ?: -1 else range,
                 odometerKm = odometer,
-                speedKmh = AdaptapiSensors.carSpeedKmh().takeIf { it >= 0 } ?: 0,
+                gear = if (neta != null) neta.gear()?.toString() ?: "—" else "P",
+                speedKmh = neta?.speed() ?: AdaptapiSensors.carSpeedKmh().takeIf { it >= 0 } ?: 0,
                 ambientTemp = gw.ambientTempC() ?: Float.NaN,
                 driveModeLabel = driveMode,
                 driveModeRaw = driveModeRaw,
                 tires = tires ?: floatArrayOf(Float.NaN, Float.NaN, Float.NaN, Float.NaN),
                 fuelPercent = gw.fuelPercent(),
-                fuelLiters = CarSignalMath.fuelLiters(
+                fuelLiters = if (neta != null) null else CarSignalMath.fuelLiters(
                     gw.fuelPercent(),
                     AdaptapiSensors.fuelCapacityRaw(),
                 ),
-                source = if (range >= 0) "${gw.displayName} + ISensor" else gw.displayName,
+                source = if (neta != null) neta.displayName else if (range >= 0) "${gw.displayName} + ISensor" else gw.displayName,
                 doorsClosed = body.doors,
                 doorsAllClosed = if (body.valid) body.allClosed else null,
                 hoodClosed = body.hood,

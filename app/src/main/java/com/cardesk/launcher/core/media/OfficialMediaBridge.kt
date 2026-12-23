@@ -1384,7 +1384,7 @@ object OfficialMediaBridge {
                     val pi = s.launch
                     if (pi != null) {
                         reply?.writeInt(1)
-                        pi.writeToParcel(reply, Parcelable.PARCELABLE_WRITE_RETURN_VALUE)
+                        if (reply != null) pi.writeToParcel(reply, Parcelable.PARCELABLE_WRITE_RETURN_VALUE)
                     } else {
                         reply?.writeInt(0)
                     }
@@ -1401,7 +1401,7 @@ object OfficialMediaBridge {
                 16 -> { // getArtwork
                     val uri = artworkUri(s.artwork)
                     reply?.writeInt(1)
-                    uri.writeToParcel(reply, Parcelable.PARCELABLE_WRITE_RETURN_VALUE)
+                    if (reply != null) uri.writeToParcel(reply, Parcelable.PARCELABLE_WRITE_RETURN_VALUE)
                 }
                 18 -> reply?.writeInt(a.loopMode)
                 19 -> reply?.writeInt(0)

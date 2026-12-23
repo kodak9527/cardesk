@@ -208,7 +208,9 @@ object VehicleController {
             1 -> false
             else -> true
         }
-        val candidates = if (wantReal) {
+        val candidates = if (wantReal && context.packageName == "com.cardesk.netal") {
+            listOf(NetaLGateway(context.applicationContext))
+        } else if (wantReal) {
             val order = com.cardesk.launcher.core.Platforms.gatewayPriority(profile.platform)
             order.mapNotNull { channel ->
                 when (channel) {

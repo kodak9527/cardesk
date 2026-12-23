@@ -250,7 +250,7 @@ class VehiclePage(context: Context, private val pal: Palette) : FrameLayout(cont
         panel.addView(range, Ui.frame(490, 786, Gravity.TOP or Gravity.START, 32, 71))
 
         range.addView(
-            Ui.text(context, "续航与油量", 18f, Skin.TEXT_SOFT),
+            Ui.text(context, if (context.packageName == "com.cardesk.netal") "综合续航 · 增程" else "续航与油量", 18f, Skin.TEXT_SOFT),
             Ui.frame(-2, -2, Gravity.TOP or Gravity.START, 26, 22),
         )
         // 「386」68px + 「km」26px：放大续航数字与单位，更易读。
@@ -288,10 +288,10 @@ class VehiclePage(context: Context, private val pal: Palette) : FrameLayout(cont
             }
         }
 
-        fuelValue = addMetricRow(0, "油量", 24f, 19f)
+        fuelValue = addMetricRow(0, if (context.packageName == "com.cardesk.netal") "电量 / 油量" else "油量", 24f, 19f)
         odometerValue = addMetricRow(1, "总里程", 21f, 18f)
-        avgFuelValue = addMetricRow(2, "平均油耗", 21f, 18f)
-        maintenanceValue = addMetricRow(3, "保养里程", 20f, 18f)
+        avgFuelValue = addMetricRow(2, if (context.packageName == "com.cardesk.netal") "纯电续航" else "平均油耗", 21f, 18f)
+        maintenanceValue = addMetricRow(3, if (context.packageName == "com.cardesk.netal") "燃油续航" else "保养里程", 20f, 18f)
         speedValue = addMetricRow(4, "实时车速", 20f, 18f)
         batteryVoltageValue = addMetricRow(5, "电瓶电压", 22f, 18f)
         pm25Value = addMetricRow(6, "车内 PM2.5", 20f, 18f)
@@ -550,7 +550,9 @@ class VehiclePage(context: Context, private val pal: Palette) : FrameLayout(cont
         // 「386」与「km」拆成两个 TextView 后，这里只写数字，单位常驻。
         setValue(rangeValue, if (info.rangeKm >= 0) "${info.rangeKm}" else "--")
         // 油量：百分比和升数两个口径都有，卡片这一行用百分比（和画板 78% 同一档信息量）。
-        setTextIfChanged(fuelValue, info.fuelPercent?.let { "$it%" } ?: "--")
+        setTextIfChanged(fuelValue, if (context.packageName == "com.cardesk.netal") {
+            "${info.netaEnergy?.batteryPct ?: "--"}% / ${info.fuelPercent ?: "--"}%"
+        } else info.fuelPercent?.let { "$it%" } ?: "--")
         setTextIfChanged(
             odometerValue,
             if (info.odometerKm > 0) {
@@ -563,13 +565,13 @@ class VehiclePage(context: Context, private val pal: Palette) : FrameLayout(cont
         // `0.0` 是车机「没读到」时的占位值（物理上不可能 0 L/100km），按 `--` 处理，不假装有数。
         setTextIfChanged(
             avgFuelValue,
-            info.avgFuelConsumption?.takeIf { it > 0.0 }?.let {
+            if (context.packageName == "com.cardesk.netal") info.netaEnergy?.electricKm?.let { "$it km" } ?: "--" else info.avgFuelConsumption?.takeIf { it > 0.0 }?.let {
                 String.format(java.util.Locale.US, "%.1f L/100km", it)
             } ?: "--",
         )
         setTextIfChanged(
             maintenanceValue,
-            info.maintenanceKm?.takeIf { it > 0 }?.let {
+            if (context.packageName == "com.cardesk.netal") info.netaEnergy?.fuelKm?.let { "$it km" } ?: "--" else info.maintenanceKm?.takeIf { it > 0 }?.let {
                 String.format(java.util.Locale.US, "%,d km", it)
             } ?: "--",
         )

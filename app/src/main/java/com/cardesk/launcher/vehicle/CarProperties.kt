@@ -547,6 +547,8 @@ object CarProperties {
      *
      * @return 读不到返回 null；空清单说明车机没报任何属性
      */
+    internal fun invalidatePropertyConfigs() { propConfigCache = null }
+
     fun propertyConfigs(): List<PropConfig>? {
         propConfigCache?.let { return it }
         val m = managerA ?: managerB ?: return null

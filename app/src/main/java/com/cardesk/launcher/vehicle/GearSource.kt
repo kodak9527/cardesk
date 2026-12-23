@@ -97,6 +97,8 @@ object GearSource {
             }
             return gear
         }
+        val neta = runCatching { VehicleController.gateway as? NetaLGateway }.getOrNull()
+        if (neta != null) return neta.gear()
         EcarxSignals.gear()?.let { return it }
         return fromCarProperty(context)
     }

@@ -162,6 +162,7 @@ class MainActivity : Activity() {
         )
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemUi()
+        applyNetaSplitStateFromIntent(intent)
 
         // 第227轮：窗口 format **必须在窗口创建之前**定下来。
         //
@@ -750,6 +751,10 @@ class MainActivity : Activity() {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 7132) {
+            (com.cardesk.launcher.vehicle.VehicleController.gateway as? com.cardesk.launcher.vehicle.NetaLGateway)?.refreshPermissions()
+            return
+        }
         // 第219轮：存储权限批下来了 ⇒ 把**应用内视频选择器**接着打开。
         if (requestCode == com.cardesk.launcher.core.Permissions.REQUEST_STORAGE) {
             val granted = grantResults.isNotEmpty() &&
@@ -834,6 +839,9 @@ class MainActivity : Activity() {
      */
     override fun onStop() {
         Logx.i(LogTags.APP, "onStop")
+        // 哪吒 L：离开桌面（Home / 打开其他应用 / 息屏）时收回全屏请求，
+        // 让原厂分屏服务恢复左右布局，下次回到 CarDesk 仍从分屏开始。
+        if (netaFullscreen) setNetaSplitState(0)
         HomeForeground.isOnScreen = false
         // 退到后台立刻失活：用户在导航/音乐里按键仍归它们，桌面绝不抢键。
         MediaKeyRuntime.onHidden(this)
@@ -848,6 +856,22 @@ class MainActivity : Activity() {
         Logx.i(LogTags.APP, "onResume")
         logTopTasks("onResume")
         hideSystemUi()
+        // 哪吒 L：用户选择过全屏桌面后，每次回到 CarDesk 自动恢复全屏（不依赖默认 HOME）。
+        if (applicationContext.packageName == "com.cardesk.netal" && !netaFullscreen &&
+            runCatching {
+                com.cardesk.launcher.core.Prefs(applicationContext).flag("neta_fullscreen_enabled", false)
+            }.getOrDefault(false)
+        ) {
+            window.decorView.post {
+                if (!isFinishing && !isDestroyed && !netaFullscreen &&
+                    runCatching {
+                        com.cardesk.launcher.core.Prefs(applicationContext).flag("neta_fullscreen_enabled", false)
+                    }.getOrDefault(false)
+                ) {
+                    setNetaSplitState(2)
+                }
+            }
+        }
         // 从系统「通知使用权」页返回时再判一次：授权成功就不该再跳
         // 从系统「应用权限」页返回时也再判一次定位。
         whenLauncherReady { view ->
@@ -922,7 +946,55 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         setIntent(intent)
+        applyNetaSplitStateFromIntent(intent)
         handleGlobalDockIntent(intent)
+    }
+
+    /**
+     * 哪吒 L 原厂分屏协议（HZEP32 实测）：
+     * 定制 framework 的 WindowManager.LayoutParams 带有隐藏字段 splitState，
+     * 修改后 window.setAttributes 会经 ViewRootImpl.setLayoutParams 调 WMS.setSplitState，
+     * WMS 回调 SplitScreenManagerService.onSplitChanged -> disableSplit/enableSplit。
+     * 2=SPLIT_SELF，1=SPLIT_OFF，0=SPLIT_ON（仅白名单包可触发回分屏）。
+     */
+    private var netaFullscreen = false
+
+    private fun applyNetaSplitStateFromIntent(intent: Intent?) {
+        if (applicationContext.packageName != "com.cardesk.netal") return
+        if (intent == null || !intent.hasExtra("neta_split_state")) return
+        val state = intent.getIntExtra("neta_split_state", -1)
+        intent.removeExtra("neta_split_state")
+        if (state !in 0..2) return
+        window.decorView.post { setNetaSplitState(state) }
+    }
+
+    /** 供 LauncherView 的「进入全屏 / 退出全屏」按钮调用；记住用户选择的全屏模式。 */
+    fun setNetaFullscreen(fullscreen: Boolean) {
+        runCatching {
+            com.cardesk.launcher.core.Prefs(applicationContext).setFlag("neta_fullscreen_enabled", fullscreen)
+        }
+        setNetaSplitState(if (fullscreen) 2 else 0)
+    }
+
+    private fun setNetaSplitState(state: Int) {
+        if (applicationContext.packageName != "com.cardesk.netal") return
+        runCatching {
+            val attrs = window.attributes
+            val field = attrs.javaClass.getField("splitState")
+            field.setInt(attrs, state)
+            window.setAttributes(attrs)
+            netaFullscreen = state != 0
+            // 全屏桌面使用沉浸式全屏，连原厂底部状态栏一起隐藏；
+            // 分屏时恢复原厂底部状态栏可见（见 hideSystemUi）。
+            hideSystemUi()
+            launcher?.setNetaFullscreenUi(netaFullscreen)
+            Logx.i(LogTags.APP, "哪吒分屏状态写入", "state" to state)
+        }.onFailure {
+            netaFullscreen = false
+            hideSystemUi()
+            launcher?.setNetaFullscreenUi(false)
+            Logx.w(LogTags.APP, "哪吒分屏状态写入失败", it)
+        }
     }
 
     /**
@@ -1101,6 +1173,27 @@ class MainActivity : Activity() {
 
     private fun hideSystemUi() {
         @Suppress("DEPRECATION")
+        if (applicationContext.packageName == "com.cardesk.netal") {
+            if (netaFullscreen) {
+                // 哪吒 L 全屏桌面：原厂左栏已被分屏协议隐藏，这里再把顶部状态栏和
+                // 原厂底部状态栏（Launcher NavBar，1920×90）一起隐藏，铺满 1920×1080。
+                window.decorView.systemUiVisibility =
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                        View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                        View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                        View.SYSTEM_UI_FLAG_FULLSCREEN or
+                        View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                        View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            } else {
+                // 哪吒 L 分屏：原厂底部状态栏由系统导航栏窗口承载，保留可见，
+                // 让系统把底部 inset 让给原厂状态栏、桌面内容自动排在它上方。
+                window.decorView.systemUiVisibility =
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                        View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                        View.SYSTEM_UI_FLAG_FULLSCREEN
+            }
+            return
+        }
         window.decorView.systemUiVisibility =
             View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
                 View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or

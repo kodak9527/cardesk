@@ -1,0 +1,209 @@
+package com.cardesk.launcher.vehicle
+
+import android.content.Context
+import android.os.IBinder
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import com.cardesk.launcher.vehicle.HvacIds as H
+
+/** 哪吒 L 的 HZ 属性编码与 AOSP、ECARX 均不通用。 */
+internal class NetaLGateway(private val context: Context) : VehicleGateway {
+    override val id = "netal"
+    override val displayName = "哪吒 L · HZ"
+    override var on360State: ((Boolean) -> Unit)? = null
+    private val listeners = CopyOnWriteArrayList<(Int, Int, Int) -> Unit>()
+    private val worker = Executors.newSingleThreadScheduledExecutor()
+    @Volatile private var error: String? = null
+    @Volatile private var service: Any? = null
+    @Volatile private var active = false
+    @Volatile private var visible: Set<Int>? = null
+    data class Readings(val speed: Int?, val time: Long)
+    @Volatile var readings: Readings? = null
+        private set
+    @Volatile private var lastEnergy: NetaEnergy? = null
+    @Volatile private var sampledAt = -60000L
+    fun energy(): NetaEnergy? = lastEnergy?.takeIf {
+        android.os.SystemClock.elapsedRealtime() - sampledAt < 35000
+    }
+
+    private fun pollEnergy() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - sampledAt < 15000) return
+        val sample = runCatching {
+            if (context.checkSelfPermission("android.permission.DUMP") != 0) return@runCatching null
+            val proc = ProcessBuilder("/system/bin/dumpsys","-t","4","car_service","--hal")
+                .redirectErrorStream(true).start()
+            try {
+                proc.inputStream.bufferedReader().useLines { NetaEnergy.parse(it) }
+            } finally { proc.destroy() }
+        }.onFailure { android.util.Log.w("CarDesk/NetaL","诊断不可用：${it.javaClass.simpleName}") }.getOrNull()
+        if (sample != lastEnergy || sampledAt < 0) {
+            android.util.Log.i("CarDesk/NetaL","增程诊断可用：电量=${sample?.batteryPct != null} 电程=${sample?.electricKm != null} 油程=${sample?.fuelKm != null} 油量=${sample?.fuelPct != null} 里程=${sample?.odometer != null}")
+        }
+        lastEnergy = sample
+        sampledAt = now
+    }
+
+    private val properties = mapOf(
+        H.AUTO to 557843733, H.TEMP_DUAL to 557843734, H.AC to 557843735,
+        H.AC_MAX to 557843736, H.CIRCULATION to 557843738, H.POWER to 557843739,
+        H.FAN_SPEED to 557843740, H.BLOWING to 557843746, H.DEFROST_FRONT to 557843967,
+        H.DEFROST_REAR to 591398169, H.TEMP to 627049759
+    )
+    private val modes = listOf(1,2,4,3,5,6,7)
+    private val cycles = listOf(H.CIRC_INNER,H.CIRC_OUTSIDE,H.CIRC_AUTO)
+    private val propertyClass = "android.car.hardware.property.ICarProperty"
+
+    private fun bindService(): Any? = runCatching {
+        fun proxy(name: String, binder: Any?) = Class.forName("$name\$Stub")
+            .getMethod("asInterface", IBinder::class.java).invoke(null,binder)
+        val binder = Class.forName("android.os.ServiceManager")
+            .getMethod("getService",String::class.java).invoke(null,"car_service")
+        val car = proxy("android.car.ICar",binder)
+        proxy(propertyClass,Class.forName("android.car.ICar")
+            .getMethod("getCarService",String::class.java).invoke(car,"property"))
+    }.getOrNull()
+
+    override fun connect(onResult: (Boolean) -> Unit) {
+        active = true
+        CarProperties.attach(context)
+        worker.scheduleWithFixedDelay({
+            runCatching {
+                if (service == null) service = bindService()
+                if (visible == null) {
+                    CarProperties.propertyConfigs()?.takeIf { it.isNotEmpty() }?.let { configs ->
+                        visible = configs.map { it.propertyId }.toSet()
+                        android.util.Log.i("CarDesk/NetaL", "应用可见属性 ID = $visible")
+                    }
+                }
+                pollEnergy()
+                readings = Readings(speed(), android.os.SystemClock.elapsedRealtime())
+                val snapshot = readAll()
+                snapshot.forEach { (f,v) -> listeners.forEach { it(f,H.ZONE_DRIVER,v) } }
+                readValue(H.TEMP,H.ZONE_PASSENGER)?.let { v ->
+                    listeners.forEach { it(H.TEMP,H.ZONE_PASSENGER,v) }
+                }
+            }.onFailure { error = it.message }
+        },0,2,TimeUnit.SECONDS)
+        onResult(true) // 保持真实通道，车辆服务稍后启动时由轮询重连。
+    }
+
+    fun refreshPermissions() {
+        CarProperties.invalidatePropertyConfigs()
+        visible = null
+        readings = null
+    }
+
+    override fun disconnect() {
+        active = false
+        worker.shutdownNow()
+        listeners.clear()
+        service = null
+    }
+    override fun isConnected() = active && (service != null || CarProperties.isAvailable())
+    override fun lastError() = error
+    override fun registerListener(listener: (Int,Int,Int)->Unit) { listeners.add(listener) }
+    override fun unregisterListener(listener: (Int,Int,Int)->Unit) { listeners.remove(listener) }
+
+    private fun number(id: Int, area: Int = 0): Double? {
+        if (visible?.contains(id) == false) return null
+        val s = service
+        if (s == null) return CarProperties.readNumber(id,area)?.takeIf { it.isFinite() }
+        return runCatching {
+            val v = Class.forName(propertyClass).getMethod("getProperty",Integer.TYPE,Integer.TYPE)
+                .invoke(s,id,area) ?: return null
+            if (v.javaClass.getMethod("getStatus").invoke(v) != 0) return null
+            (v.javaClass.getMethod("getValue").invoke(v) as Number).toDouble().takeIf { it.isFinite() }
+        }.onFailure {
+            if (it.cause is android.os.DeadObjectException) service = null
+        }.getOrNull()
+    }
+
+    fun gear(): Char? {
+        // HZ 的 4 是 D，Android VehicleGear 的 4 是 P。绝不能混用。
+        return when (number(557844012)?.toInt()) {
+            1 -> 'P'; 2 -> 'R'; 3 -> 'N'; 4 -> 'D'; 5 -> 'S'
+            null -> when ((number(289408000) ?: number(289408001))?.toInt()) {
+                1 -> 'N'; 2 -> 'R'; 4 -> 'P'; 8 -> 'D'; else -> null
+            }
+            else -> null
+        }
+    }
+    override fun rangeKm() = energy()?.totalKm
+    override fun fuelPercent() = energy()?.fuelPct
+    override fun ambientTempC() = (number(559945996) ?: number(291505923))?.takeIf { it in -60.0..80.0 }?.toFloat()
+    fun body(): BodyState.Result {
+        val doors = listOf(1,4,16,64).map {
+            when(number(641729875,it)?.toInt()) { 0 -> true; 1,2 -> false; else -> null }
+        }
+        val hood = when(number(557843793)?.toInt()) { 0 -> true; 1 -> false; else -> null }
+        val trunk = when(number(557843868)?.toInt()) { 1 -> true; 0,2,3,4 -> false; else -> null }
+        val all = doors + hood + trunk
+        return BodyState.Result(false in all || null !in all, all.all { it == true },doors,hood,trunk,id)
+    }
+    fun odometer() = energy()?.odometer ?: number(559941208)?.takeIf { it in 0.0..2000000.0 }?.toInt()
+    fun speed() = (number(559941267) ?: number(291504647)?.times(3.6))?.takeIf { it in 0.0..300.0 }?.toInt()
+
+    private fun area(f: Int, zone: Int) = when(f) {
+        H.TEMP -> zone
+        H.DEFROST_REAR -> 2
+        else -> 0
+    }
+    private fun key(f: Int) = if (f == H.DEFROST_FRONT_MAX) H.DEFROST_FRONT else f
+    override fun readAll() = properties.keys.mapNotNull { f ->
+        readValue(f,H.ZONE_DRIVER)?.let { f to it }
+    }.toMap()
+    override fun readValue(func: Int, zone: Int): Int? {
+        val f = key(func)
+        val n = number(properties[f] ?: return null,area(f,zone)) ?: return null
+        val raw = n.toInt()
+        return when(f) {
+            H.TEMP -> n.takeIf { it in 16.0..32.0 }?.let { HvacCodec.tempRaw(it.toFloat()) }
+            H.CIRCULATION -> cycles.getOrNull(raw)
+            H.BLOWING -> modes.indexOf(raw).takeIf { it >= 0 }?.let { HvacCodec.blowingRaw(it) }
+            H.FAN_SPEED -> raw.takeIf { it in 0..10 }?.let { HvacCodec.fanRaw(it) }
+            else -> raw.takeIf { it in 0..1 }
+        }
+    }
+    override fun setTemp(zone: Int, celsius: Float): Boolean {
+        if (zone !in listOf(1,4) || celsius !in 16f..32f || celsius*2 % 1f != 0f) return false
+        return write(H.TEMP,zone,celsius)
+    }
+    override fun setHvac(func: Int, zone: Int, value: Int): Boolean {
+        val f = key(func)
+        val raw = when(f) {
+            H.TEMP -> return setTemp(zone,HvacCodec.tempFromRaw(value))
+            H.CIRCULATION -> cycles.indexOf(value).takeIf { it >= 0 }
+            H.BLOWING -> modes.getOrNull(value-H.BLOWING_FACE)
+            H.FAN_SPEED -> if (value == 0) 0 else (value-H.FAN_SPEED).takeIf { it in 1..H.FAN_MAX }
+            else -> value.takeIf { it in 0..1 }
+        } ?: return false
+        return write(f,zone,raw)
+    }
+
+    private fun write(f: Int, zone: Int, value: Number): Boolean {
+        val prop = properties[f] ?: return false
+        if (visible?.contains(prop) == false) {
+            error = "车机未开放此项空调控制权限"
+            return false
+        }
+        if (!isConnected()) return false
+        return runCatching {
+            val a = area(f,zone)
+            val s = service
+            if (s != null) {
+                val type = Class.forName("android.car.hardware.CarPropertyValue")
+                val obj = type.getConstructor(Integer.TYPE,Integer.TYPE,Any::class.java).newInstance(prop,a,value)
+                Class.forName(propertyClass).getMethod("setProperty",type).invoke(s,obj)
+            } else {
+                val m = checkNotNull(CarProperties.manager())
+                val method = if (value is Float) "setFloatProperty" else "setIntProperty"
+                val type = if (value is Float) java.lang.Float.TYPE else Integer.TYPE
+                m.javaClass.getMethod(method,Integer.TYPE,Integer.TYPE,type).invoke(m,prop,a,value)
+            }
+            error = null
+            true
+        }.getOrElse { error = "HZ $prop 写入失败：${it.cause ?: it}"; false }
+    }
+}

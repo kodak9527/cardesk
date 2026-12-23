@@ -498,6 +498,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
     /** 自定义壁纸是否正在后台解码（避免重复起线程）。 */
     private var customLoading = false
     private val content = FrameLayout(context)
+    private var netaStrip: NetaStrip? = null
+    private var netaFullscreenExit: android.widget.TextView? = null
 
     private lateinit var statusBar: ShellStatusBar
     private lateinit var dock: DockBarView
@@ -1003,6 +1005,28 @@ class LauncherView(context: Context) : FrameLayout(context) {
         // 不播就 remove（完全不参与渲染，静态壁纸照常）**。
         content.layoutParams = LayoutParams(Design.W.toInt(), Design.H.toInt())
         addView(content, content.layoutParams)
+        if (context.packageName == "com.cardesk.netal") {
+            netaStrip = NetaStrip(
+                context,
+                { launchQuickApp("com.hozonauto.energyflow") },
+                { (context as? MainActivity)?.setNetaFullscreen(true) },
+            ).also { addView(it, LayoutParams(-1, 0)) }
+            netaFullscreenExit = android.widget.TextView(context).apply {
+                text = "退出全屏"
+                setTextSize(0, 26f)
+                gravity = Gravity.CENTER
+                setTextColor(0xffffffff.toInt())
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = 30f
+                    setColor(0xcc111926.toInt())
+                }
+                setPadding(28, 10, 28, 10)
+                visibility = GONE
+                setOnClickListener { (context as? MainActivity)?.setNetaFullscreen(false) }
+            }.also {
+                addView(it, LayoutParams(-2, -2).apply { gravity = Gravity.TOP or Gravity.START })
+            }
+        }
 
         VehicleController.init(context.applicationContext, prefs)
         // 第135轮：桌面启动时也补一次「开机自动切换驾驶模式」。
@@ -1740,11 +1764,11 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 if (!ok) toast("当前播放器不支持收藏")
                 refresh()
             }
-            onSeatHeat = { VehicleController.cycleSeat(HvacIds.ZONE_DRIVER, true) }
-            onSeatVent = { VehicleController.cycleSeat(HvacIds.ZONE_DRIVER, false) }
-            onMaxFan = { VehicleController.toggleMaxFan() }
+            onSeatHeat = { if (!openNetaClimate()) VehicleController.cycleSeat(HvacIds.ZONE_DRIVER, true) }
+            onSeatVent = { if (!openNetaClimate()) VehicleController.cycleSeat(HvacIds.ZONE_DRIVER, false) }
+            onMaxFan = { if (!openNetaClimate()) VehicleController.toggleMaxFan() }
             onOpenHvac = { toggleClimate() }
-            onOpen360 = { showCam() }
+            onOpen360 = { openCam360() }
             onWallpaperDot = wallpaper
             // 首页：弹层在媒体卡**上方**（用户第10条）。
             onOpenSourceMenu = {
@@ -1947,7 +1971,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
             // 媒体卡左右滑动切歌
             onMediaNext = { MusicController.get().next(); refresh() }
             onMediaPrev = { MusicController.get().previous(); refresh() }
-            on360 = { showCam() }
+            on360 = { openCam360() }
             // 第197轮：点媒体卡的封面 / 歌名区 → 拉起**当前正在使用的**音乐 App。
             //
             // 原来这里是 `onMediaTap = { showPage(PAGE_NAV) }`（跳我们自己的第二页音乐卡），
@@ -1957,14 +1981,16 @@ class LauncherView(context: Context) : FrameLayout(context) {
             // 媒体卡长按 → 打开**媒体浮窗**（设计板 s13-float 的 460×250 小播放器）
             onMediaLongPress = { openMediaFloat() }
             onPlay = { MusicController.get().playPause("组合卡播放"); refresh() }
-            onPower = { VehicleController.togglePower() }
-            onTemp = { zone, delta -> VehicleController.stepTemp(zone, delta.toFloat()) }
+            onPower = { if (!openNetaClimate()) VehicleController.togglePower() }
+            onTemp = { zone, delta -> if (!openNetaClimate()) VehicleController.stepTemp(zone, delta.toFloat()) }
             onFan = { toggleClimate() }
-            onAc = { VehicleController.toggleAc() }
-            onAuto = { VehicleController.toggleAuto() }
-            onCirc = { VehicleController.toggleCirculation() }
+            onAc = { if (!openNetaClimate()) VehicleController.toggleAc() }
+            onAuto = { if (!openNetaClimate()) VehicleController.toggleAuto() }
+            onCirc = { if (!openNetaClimate()) VehicleController.toggleCirculation() }
             onDefrost = { front ->
-                if (front) VehicleController.toggleDefrostFront() else VehicleController.toggleDefrostRear()
+                if (!openNetaClimate()) {
+                    if (front) VehicleController.toggleDefrostFront() else VehicleController.toggleDefrostRear()
+                }
             }
             // 快捷应用槽位（第五十四轮）：点一下启动，空槽位点一下去配置，长按去配置。
             onQuickApp = { index, pkg -> handleQuickAppTap(index, pkg) }
@@ -2352,7 +2378,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 if (vehiclePage != null) showPage(PAGE_NAV) else showPage(nextPage(page))
             }
             com.cardesk.launcher.MainActivity.ACTION_SPLIT_LONG -> toggleDualPip()
-            com.cardesk.launcher.MainActivity.ACTION_CAMERA360 -> showCam()
+            com.cardesk.launcher.MainActivity.ACTION_CAMERA360 -> openCam360()
             com.cardesk.launcher.MainActivity.ACTION_RECENTS -> showRecents()
             com.cardesk.launcher.MainActivity.ACTION_SETTINGS -> showSettings()
             else -> when {
@@ -2694,7 +2720,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         onSlot = { handleSlot(it) }
         onTemp = { which, delta ->
             val zone = if (which == "passenger") HvacIds.ZONE_PASSENGER else HvacIds.ZONE_DRIVER
-            if (delta == 0) toggleClimate() else VehicleController.stepTemp(zone, delta.toFloat())
+            if (delta == 0) toggleClimate() else if (!openNetaClimate()) VehicleController.stepTemp(zone, delta.toFloat())
         }
         onRecents = { showRecents() }
         onMediaCover = { showPage(PAGE_NAV) }
@@ -2821,6 +2847,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
 
     /** 槽位条点击：动作按 ACTION_* 语义分发。 */
     private fun handleSlot(slot: NavSlot) {
+        if (slot.actionId.orEmpty().startsWith("hvac_") && openNetaClimate()) return
         Logx.event(LogTags.DOCK, "点击导航栏槽位", "type" to slot.type, "action" to slot.actionId, "label" to slot.label)
         when {
             slot.type == NavSlot.TYPE_MEDIA -> showPage(PAGE_NAV)
@@ -2858,7 +2885,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
                         toast(if (ok) "已请求分屏启动" else "分屏启动失败：应用不可用")
                     }
                 }
-                "camera_360" -> showCam()
+                "camera_360" -> openCam360()
                 "media" -> showPage(PAGE_NAV)
                 "lyric" -> showPage(PAGE_NAV)
                 "hvac_power" -> VehicleController.togglePower()
@@ -3506,7 +3533,53 @@ class LauncherView(context: Context) : FrameLayout(context) {
     /**
      * REQ-20261206-01：空调面板支持再按一次 Dock/入口按钮直接收起，不必非点右上角关闭。
      */
+    private fun isNetaVehicle() = runCatching {
+        VehicleController.gateway is com.cardesk.launcher.vehicle.NetaLGateway
+    }.getOrDefault(false)
+
+    private fun openNetaClimate(): Boolean {
+        if (!isNetaVehicle() || context.checkSelfPermission("android.car.permission.CONTROL_CAR_CLIMATE") == 0) return false
+        if (context.packageManager.getLaunchIntentForPackage("com.hozonauto.hvac") == null) return false
+        launchQuickApp("com.hozonauto.hvac")
+        return true
+    }
+
+    /**
+     * 哪吒 L 原厂 360 全景影像入口。
+     * 原厂桌面点击全景应用时发送受保护广播 `hozon.intent.action.START_AVM`（sourceType=2），
+     * 普通应用发该广播会被 AMS 拒绝（Permission Denial）。该广播最终拉起的
+     * `com.hozonauto.panoramic.avm/.EpJ3SplitMainActivity` 在 Manifest 中导出，
+     * 因此这里直接显式启动它（带 sourceType=2，保持与原厂入口一致的来源标记）。
+     * 直接启动 APA 包（com.hozonauto.panoramic）是自动泊车引导，不是 360 影像。
+     */
+    private fun openNetaAvm(): Boolean {
+        if (!isNetaVehicle()) return false
+        return runCatching {
+            val intent = Intent().apply {
+                setClassName(
+                    "com.hozonauto.panoramic.avm",
+                    "com.hozonauto.panoramic.avm.EpJ3SplitMainActivity",
+                )
+                putExtra("sourceType", 2)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            Logx.event(LogTags.CAM360, "哪吒 L：启动原厂 360 影像")
+            true
+        }.getOrElse {
+            Logx.w(LogTags.CAM360, "哪吒 L：原厂 360 影像启动失败", it)
+            false
+        }
+    }
+
+    /** 360 入口统一分发：哪吒 L 走原厂广播，其它车型走原项目车控通道。 */
+    private fun openCam360() {
+        if (openNetaAvm()) return
+        showCam()
+    }
+
     private fun toggleClimate() {
+        if (openNetaClimate()) return
         if (climate != null) {
             closeClimate()
             return
@@ -3640,6 +3713,7 @@ private fun showCam() {
  * 这个是「开↔关」—— 关的时候直接写 `set360(false)`，不再切视角。
  */
 fun toggleCam360() {
+    if (openNetaAvm()) return
     if (VehicleController.is360On) {
         Logx.event(LogTags.CAM360, "关闭 360 环影（按键增强）")
         VehicleController.set360(false)
@@ -3813,11 +3887,11 @@ fun toggleCam360() {
         page.onClose = { closeVehiclePage() }
         page.onOpenClimate = {
             closeVehiclePage()
-            showClimate()
+            if (!openNetaClimate()) showClimate()
         }
         page.onOpen360 = {
             closeVehiclePage()
-            showCam()
+            openCam360()
         }
         page.onOpenOem = {
             closeVehiclePage()
@@ -3848,15 +3922,20 @@ fun toggleCam360() {
      * 所以拿不到就退回桌面自己的原厂设置页，并如实提示，不假装成功。
      */
     private fun openNativeSettings() {
-        val intent = context.packageManager
-            .getLaunchIntentForPackage(NATIVE_SETTINGS_PACKAGE)
-        val launched = runCatching {
-            if (intent == null) false else {
+        // 哪吒 L 原厂设置包是 com.hozon.settings；原项目车机是 com.ecarx.settings。
+        val packages = if (isNetaVehicle()) {
+            listOf("com.hozon.settings", NATIVE_SETTINGS_PACKAGE)
+        } else {
+            listOf(NATIVE_SETTINGS_PACKAGE, "com.hozon.settings")
+        }
+        for (pkg in packages) {
+            val intent = context.packageManager.getLaunchIntentForPackage(pkg) ?: continue
+            val launched = runCatching {
                 context.startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
                 true
-            }
-        }.getOrDefault(false)
-        if (launched) return
+            }.getOrDefault(false)
+            if (launched) return
+        }
         showSettings()
         settings?.showPageKey("oemsettings")
         toast("这台车机没有原厂设置包，已打开 CarDesk 的原厂设置页")
@@ -4053,6 +4132,30 @@ fun toggleCam360() {
 
     /** 执行桌面「快捷车控」卡片中的任意一键车控动作（共 19 项）。 */
     private fun executeSceneQuickControl(id: String) {
+        // 哪吒 L 普通应用没有 CONTROL_CAR_CLIMATE 写权限：空调/座椅/除霜类快捷卡片
+        // 直接打开原厂空调应用由原厂界面控制；360 快捷卡片走原厂 AVM 广播。
+        if (isNetaVehicle()) {
+            when (id) {
+                com.cardesk.launcher.core.SceneQuickControls.CAM_360 -> {
+                    openCam360()
+                    return
+                }
+                com.cardesk.launcher.core.SceneQuickControls.SEAT_HEAT_DRIVER,
+                com.cardesk.launcher.core.SceneQuickControls.SEAT_VENT_DRIVER,
+                com.cardesk.launcher.core.SceneQuickControls.SEAT_HEAT_PASSENGER,
+                com.cardesk.launcher.core.SceneQuickControls.SEAT_VENT_PASSENGER,
+                com.cardesk.launcher.core.SceneQuickControls.MAX_FAN,
+                com.cardesk.launcher.core.SceneQuickControls.HVAC_POWER,
+                com.cardesk.launcher.core.SceneQuickControls.HVAC_AC,
+                com.cardesk.launcher.core.SceneQuickControls.HVAC_AUTO,
+                com.cardesk.launcher.core.SceneQuickControls.HVAC_CIRC,
+                com.cardesk.launcher.core.SceneQuickControls.DEFROST_FRONT,
+                com.cardesk.launcher.core.SceneQuickControls.DEFROST_REAR,
+                com.cardesk.launcher.core.SceneQuickControls.HVAC_SYNC -> {
+                    if (openNetaClimate()) return
+                }
+            }
+        }
         when (id) {
             com.cardesk.launcher.core.SceneQuickControls.SEAT_HEAT_DRIVER ->
                 VehicleController.cycleSeat(HvacIds.ZONE_DRIVER, true)
@@ -4687,7 +4790,7 @@ fun toggleCam360() {
         val scale = Design.scaleFor(width, height)
         if (scale <= 0f) return 0f
         // 整层内容在设计坐标里被居中放置，所以窗口顶边不一定对应设计 y=0。
-        val contentTop = (vh - Design.H * scale) / 2f
+        val contentTop = content.translationY
         val bandTopDesign = (bandTopInView - contentTop) / scale
         return (Design.H - bandTopDesign).coerceIn(0f, Design.H / 3f)
     }
@@ -6867,6 +6970,7 @@ fun toggleCam360() {
         // 主线程只读一份算好的不可变快照 —— 一帧的活变成纳秒级。
         // 口径完全不变：采样频率不变、读的通道不变、降级链顺序不变。
         val info = com.cardesk.launcher.vehicle.VehicleSignalSampler.ensureSnapshot()
+        netaStrip?.update(info, pal.night)
         com.cardesk.launcher.core.AutomationEngine.tick(
             context,
             prefs,
@@ -7068,7 +7172,29 @@ fun toggleCam360() {
         content.scaleX = scale
         content.scaleY = scale
         content.translationX = (w - Design.W * scale) / 2f
-        content.translationY = (h - Design.H * scale) / 2f
+        val gap = (h - Design.H * scale).coerceAtLeast(0f)
+        val stripHeight = if (netaStrip != null && gap >= 150f) minOf(gap.toInt(), 210) else 0
+        content.translationY = (gap + stripHeight) / 2f
+        netaStrip?.let { strip ->
+            strip.visibility = if (stripHeight > 0) VISIBLE else GONE
+            strip.layoutParams = LayoutParams(w, stripHeight)
+            strip.translationY = (gap - stripHeight) / 2f
+        }
+        netaFullscreenExit?.takeIf { it.visibility == VISIBLE }?.let { positionNetaFullscreenExit(it) }
+    }
+
+    /** 哪吒 L 全屏模式下的返回分屏按钮：跟设计画布等比定位，落在顶栏左侧空白区。 */
+    private fun positionNetaFullscreenExit(btn: View) {
+        val s = content.scaleX.takeIf { it > 0f } ?: 1f
+        btn.translationX = content.translationX + 360f * s
+        btn.translationY = content.translationY + 8f
+    }
+
+    /** 由 MainActivity 在分屏协议切换成功后调用。 */
+    fun setNetaFullscreenUi(fullscreen: Boolean) {
+        val btn = netaFullscreenExit ?: return
+        btn.visibility = if (fullscreen) VISIBLE else GONE
+        if (fullscreen) positionNetaFullscreenExit(btn)
     }
 
     /** 抽屉浮层是否正开着。 */

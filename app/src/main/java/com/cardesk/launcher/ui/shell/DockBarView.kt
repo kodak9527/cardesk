@@ -918,7 +918,10 @@ class DockBarView(context: Context) : View(context) {
         val cx = rect.centerX()
         val state = hvac
         val value = if (passenger) state?.tempPassenger ?: 23.5f else state?.tempDriver ?: 23.5f
-        val shown = formatTemp(value)
+        val unavailable = context.packageName == "com.cardesk.netal" &&
+            context.checkSelfPermission("android.car.permission.CONTROL_CAR_CLIMATE") != 0 &&
+            runCatching { com.cardesk.launcher.vehicle.VehicleController.gateway is com.cardesk.launcher.vehicle.NetaLGateway }.getOrDefault(false)
+        val shown = if (unavailable) "--" else formatTemp(value)
 
         // —— 温度数字 + °（作为一组严格居中；放不下就等比缩小）——
         val numSize = DockTempTextLayout.NUMBER_TEXT_SIZE

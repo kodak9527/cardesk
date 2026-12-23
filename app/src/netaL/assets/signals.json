@@ -1,0 +1,159 @@
+[
+    {
+        "name":  "HZ_GEAR_STATUS",
+        "id":  557844012,
+        "label":  "档位",
+        "areas":  [
+                      0
+                  ],
+        "values":  {
+                       "3":  "N",
+                       "4":  "D",
+                       "2":  "R",
+                       "1":  "P",
+                       "0":  "维持",
+                       "5":  "S"
+                   }
+    },
+    {
+        "name":  "HZ_CHARGE_STATE",
+        "id":  557843992,
+        "label":  "充电状态",
+        "areas":  [
+                      0
+                  ],
+        "values":  {
+                       "7":  "充电器故障",
+                       "3":  "加热",
+                       "4":  "边充边加热",
+                       "2":  "快速充电",
+                       "1":  "慢速充电",
+                       "0":  "正常",
+                       "6":  "充电停止",
+                       "5":  "保温",
+                       "8":  "充电完成"
+                   }
+    },
+    {
+        "name":  "HZ_CENTER_LOCK_ON",
+        "id":  557843792,
+        "label":  "中控锁状态",
+        "areas":  [
+                      0
+                  ],
+        "values":  {
+                       "1":  "上锁",
+                       "0":  "解锁"
+                   }
+    },
+    {
+        "name":  "HZ_HOOD_AJAR_STATUS",
+        "id":  557843793,
+        "label":  "引擎盖状态",
+        "areas":  [
+                      0
+                  ],
+        "values":  {
+                       "1":  "开启",
+                       "0":  "关闭"
+                   }
+    },
+    {
+        "name":  "HZ_REAR_DOOR_STATUS",
+        "id":  557843868,
+        "label":  "尾门动作状态",
+        "areas":  [
+                      0
+                  ],
+        "values":  {
+                       "2":  "开启中",
+                       "3":  "已开启",
+                       "4":  "暂停",
+                       "1":  "已关闭",
+                       "0":  "关闭中"
+                   }
+    },
+    {
+        "name":  "HZ_DDCU1_DOORAJAR",
+        "id":  641729875,
+        "label":  "车门状态",
+        "areas":  [
+                      1,
+                      4,
+                      16,
+                      64
+                  ],
+        "values":  {
+                       "2":  "打开",
+                       "3":  "未知",
+                       "1":  "二次开门",
+                       "0":  "关闭"
+                   }
+    },
+    {
+        "name":  "HZ_PWRSYS_BMS_FEEDBACK_SOC",
+        "id":  557844002,
+        "label":  "BMS 反馈 SOC",
+        "areas":  [
+                      0
+                  ],
+        "values":  {
+
+                   }
+    },
+    {
+        "name":  "HZ_RESIDUAL_ODOMETER",
+        "id":  557844019,
+        "label":  "剩余续航里程",
+        "areas":  [
+                      0
+                  ],
+        "values":  {
+
+                   }
+    },
+    {
+        "name":  "HZ_PREM_MILEAGE_TOTLE",
+        "id":  559941223,
+        "label":  "总里程",
+        "areas":  [
+                      0
+                  ],
+        "values":  {
+
+                   }
+    },
+    {
+        "name":  "HZ_INSIDE_TEMP",
+        "id":  559943563,
+        "label":  "室内温度",
+        "areas":  [
+                      0
+                  ],
+        "values":  {
+
+                   }
+    },
+    {
+        "name":  "HZ_OUTSIDE_TEMP",
+        "id":  559945996,
+        "label":  "室外温度",
+        "areas":  [
+                      0
+                  ],
+        "values":  {
+
+                   }
+    },
+    {
+        "name":  "HZ_BDCS4_TYRE_PRESSURE",
+        "id":  560006527,
+        "label":  "轮胎压力",
+        "areas":  [
+                      0
+                  ],
+        "values":  {
+
+                   }
+    }
+]
