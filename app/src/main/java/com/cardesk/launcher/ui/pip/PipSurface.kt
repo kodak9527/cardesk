@@ -75,6 +75,9 @@ class PipSurface(context: Context, private var pal: Palette) : FrameLayout(conte
     /** 点占位（是 `clickable=true`）时回调。 */
     var onPickApp: (() -> Unit)? = null
 
+    /** 空占位文案。哪吒 L 上用于“打开原厂地图导航”入口，其它车型仍为“请选择应用”。 */
+    var pickText: String = TEXT_PICK_APP
+
     /**
      * 本承载面在双画布局里的**焦点角色**（见 [PipFocusPolicy]）。
      *
@@ -301,7 +304,7 @@ class PipSurface(context: Context, private var pal: Palette) : FrameLayout(conte
             LayoutParams(LayoutParams.MATCH_PARENT, HEADER_H, Gravity.TOP),
         )
         header.badge = badgeFor(role)
-        header.bind(TEXT_PICK_APP, null)
+        header.bind(pickText, null)
     }
 
     /**
@@ -372,7 +375,7 @@ class PipSurface(context: Context, private var pal: Palette) : FrameLayout(conte
         if (pkg.isBlank()) {
             // 排障场景：「画中画切到空包名就黑了」——空包名要单独留痕。
             Logx.w(LogTags.NAV_UI, "画中画显示失败：包名为空", "role" to role)
-            showPlaceholder(TEXT_PICK_APP)
+            showPlaceholder(pickText)
             return false
         }
         // 显示名：调用方没给就自己查（降级卡片显示包名很难看，用户认不出是哪个应用）
@@ -827,9 +830,9 @@ class PipSurface(context: Context, private var pal: Palette) : FrameLayout(conte
         stopWatchdog()
         // **不整块隐藏** ——这时是显示占位
         // 整块隐藏就是一块黑屏（没有这个状态）。
-        placeholder.text = TEXT_PICK_APP
+        placeholder.text = pickText
         placeholder.visibility = View.VISIBLE
-        header.bind(TEXT_PICK_APP, null)
+        header.bind(pickText, null)
         // 排障场景：「画中画关不掉 / 切应用后画面残留」——隐藏也要留痕。
         if (prev.isNotEmpty()) {
             Logx.event(LogTags.NAV_UI, "画中画隐藏", "pkg" to prev, "role" to role)
@@ -871,9 +874,9 @@ class PipSurface(context: Context, private var pal: Palette) : FrameLayout(conte
         launchIntent = null
         blackHealStage = PipBlackHeal.STAGE_NONE
         // 承载内容没了 → 占位回来（**绝不留一块黑屏**）
-        placeholder.text = TEXT_PICK_APP
+        placeholder.text = pickText
         placeholder.visibility = View.VISIBLE
-        header.bind(TEXT_PICK_APP, null)
+        header.bind(pickText, null)
         if (prev.isNotEmpty()) {
             Logx.i(
                 LogTags.NAV_UI,

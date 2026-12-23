@@ -7,7 +7,7 @@ Windows 工程根目录执行以下命令。需要 JDK 17、Android SDK 35、Bui
     powershell -ExecutionPolicy Bypass -File tools/build_netal.ps1
     powershell -ExecutionPolicy Bypass -File tools/netal-test/run.ps1
 
-安装 app/build/netalFull/CarDesk-NetaL-Desktop-1.7.3.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
+安装 app/build/netalFull/CarDesk-NetaL-Desktop-1.7.4.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
 
 ## HZEP32 实车适配
 
@@ -92,6 +92,46 @@ HZEP32（`ro.hozon.car.code=5`）的原厂全屏不是普通 Activity 全屏标�
 - **应用列表**：Dock「应用」键在分屏与全屏下均实测打开应用抽屉，应用图标可正常拉起对应应用；「分屏」键切换页面、「首页/返回」键收起浮层并回首页实测正常。
 
 2026-12-23 HZEP32 实测（1.7.2）：全屏点击 360 → 日志 `CarDesk/Cam360 哪吒 L：启动原厂 360 影像` → `com.hozonauto.panoramic.avm/.EpJ3SplitMainActivity` 前台显示 360 全景画面（见 `docs/neta-l/avm360.png`），点左上角 X 返回 CarDesk；分屏点击 360 同样拉起 AVM；点击首页「主驾加热」→ `快捷应用启动 pkg=com.hozonauto.hvac` 并显示原厂空调页；点击 Dock 电源同样拉起原厂空调；分屏与全屏点击应用键均弹出全部应用列表。
+
+## 1.7.4 原版能力与哪吒 L 限制核对
+
+逐项核对了 README 中列出的原版能力在 HZEP32 普通安装（非平台签名、非 uid 1000）下的可用性，结论如下。
+
+### 已恢复 / 可用的原版能力
+
+- **桌面与页面**：原版 `MainActivity`、`LauncherView`、场景页、导航组合页、应用抽屉、车辆信息页、设置面板、壁纸/视频壁纸、动效等代码均保留。分屏/全屏、应用抽屉、应用启动、设置、驾驶模式面板已实车验证。
+- **通用媒体音乐卡**：系统 `enabled_notification_listeners` 默认只包含哪吒工具 `com.neta.isulewtools`，CarDesk 的 `MediaNotificationListener` 未授权导致 `MediaSessionManager.getActiveSessions` 抛权限异常、会话列表恒为空（日志 `会话监听注册失败`、`没有选中任何会话 candidates=0`）。哪吒 L 系统没有 `ACTION_NOTIFICATION_LISTENER_SETTINGS` 页面（`cmd package resolve-activity` 返回 No activity found），无法从设置界面授权。已用 ADB 授权并验证：
+
+```
+adb -s 10.0.0.2:15555 shell cmd notification allow_listener com.cardesk.netal/com.cardesk.launcher.core.media.MediaNotificationListener
+```
+
+授权后日志出现 `通知监听服务已连接`、`会话监听注册成功 notifyAccess=true`，可枚举到系统现有媒体会话（蓝牙、视频、`of.mediaserver.hz` 等）。同一包名升级会保留该授权；新装后需要重新执行一次。导航页音乐卡、Dock 媒体卡、歌词与媒体控制即恢复读取当前 MediaSession。
+
+### 不兼容原版做法、已改为哪吒 L 方案的能力
+
+- **地图导航卡 / 画中画**：原版通过隐藏 API `android.app.ActivityView` 或自建 VirtualDisplay + `ActivityOptions.setLaunchDisplayId` 把任意应用嵌进卡片。HZEP32 上方 Android 11 普通安装：
+  - `ActivityView.<init>` 被隐藏 API 拦截：`Accessing hidden method ... greylist-max-o ... denied` → `NoSuchMethodException`，`ActivityView 嵌入失败（降级为卡片）`；
+  - 镜像兜底创建虚拟屏成功，但 `startActivity` 带 `launchDisplayId=2` 被 AMS 拒绝：`SecurityException: Permission Denial: starting Intent ... with launchDisplayId=2`；
+  - `android.permission.INTERNAL_SYSTEM_WINDOW` 是 signature/privileged 权限，`pm grant` 返回 `not a changeable permission type`，无法用 ADB 授予；
+  - 本车没有独立高德地图 / 导航 App（`pm list packages` 无 `com.autonavi.amapauto`，`com.hozonauto.launcher` 的内置高德地图即原厂桌面 `MainHomeActivity`，包标签为“地图导航”）。
+  
+  因此 1.7.4 在 `isNetaVehicle()` 时不再尝试画中画嵌入：导航页地图卡占位改为“打开原厂地图导航”（`PipSurface.pickText` / `showPlaceholder`），点击调用 `openNetaMap()` 启动 `com.hozonauto.launcher/com.hozonauto.navlbs.home.mvvm.ui.activity.MainHomeActivity`，进入原厂高德导航界面；双画中画在该车型不可用。音乐卡保持可用；导航页实车截图见 `docs/neta-l/nav-page.png`。
+- **空调 / 座椅 / 360 等控制**：保持 1.7.2 方案，无特权时跳转原厂 `com.hozonauto.hvac` / `com.hozonauto.panoramic.avm`；原版直接写车控属性的功能依赖 `CONTROL_CAR_CLIMATE`、`CAR_VENDOR_EXTENSION`、`CAR_TIRES` 等签名权限，普通安装不可用。
+- **车辆数据**：原版 ECARX `AdaptAPI` 在本车不存在；保留 `NetaLGateway` 可读的挡位、车速、车外温度与 DUMP 增程能源五项。胎压、门窗、座椅等原版卡片在未获厂商权限时显示 `--` / 未知，不会伪造数据。
+- **原厂语音形象**：`com.aispeech.lyra.view`（uid 1000）在屏幕左上角创建 `NAVIGATION_BAR_PANEL` 窗口（`语音形象`，1920×112 与 180×50，frame 从 (0,0) 起），语义唤醒时显示彩色语音形象并盖住 CarDesk 左上角齿轮。普通应用无法覆盖或隐藏其它进程的系统面板窗口；要完全隐藏只能由系统层停用该组件（会失去语音的视觉交互，可恢复）：
+
+```
+adb -s 10.0.0.2:15555 shell pm disable-user --user 0 com.aispeech.lyra.view
+# 停用后重启车机可确保已运行进程完全退出；恢复：
+adb -s 10.0.0.2:15555 shell pm enable com.aispeech.lyra.view
+```
+
+实测 `pm disable-user` 后正在运行的 `com.aispeech.lyra.view` 进程与窗口不会立即退出，`am force-stop` 也未立即生效，因此需要重启车机后才会彻底隐藏；测试后已恢复启用状态。
+
+- **Home 键接管**：原版通过 ECARX `AdaptAPI Input` 拦截，本车没有该 API（日志 `Home 键接管状态 ... 不可用：com.ecarx.xui.adaptapi.input.Input`）；基于前台检测的回跳方案尚未实现，按原车 Home 键仍回原厂桌面。原厂默认 HOME 未被修改。
+- **全局 Dock / 原车导航栏策略**：原版依赖 `TYPE_NAVIGATION_BAR_PANEL`、`WRITE_SECURE_SETTINGS` 或原厂 RRO 预留区；普通安装缺少权限（日志 `应用 policy_control 失败：缺少 WRITE_SECURE_SETTINGS 权限且非平台签名`、`全局 Dock 未启动：缺少悬浮窗授权`），哪吒 L 全屏桌面由原厂 splitState 协议实现，不依赖该路径。
+- **高德联动（导航引导卡 / 跟随高德日夜）**：本车无独立高德 App 且不发送 `AUTONAVI_STANDARD_BROADCAST_SEND` 广播，`请求高德引导数据 targets=com.autonavi.amapauto` 无响应，导航引导卡与跟随高德日夜不可用；日夜模式可手动/跟随系统。
 
 ## 1.7.3 应用名与 APK 命名
 

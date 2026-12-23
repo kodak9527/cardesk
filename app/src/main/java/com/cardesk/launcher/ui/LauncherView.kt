@@ -1854,9 +1854,19 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 pip.onOpenFullscreen = { pkg -> openAppFullscreen(pkg) }
                 // 副画的降级卡片同样走全屏打开
                 pipSecondary.onOpenFullscreen = { pkg -> openAppFullscreen(pkg) }
-                // 占位可点 → 打开画中画应用选择器（可点）
-                pip.onPickApp = { showPipPicker(false) }
-                pipSecondary.onPickApp = { showPipPicker(true) }
+                // 占位可点 → 打开画中画应用选择器（可点）。
+                // 哪吒 L 普通安装无法使用 ActivityView / 跨屏启动（需要平台签名或
+                // INTERNAL_SYSTEM_WINDOW），且车机只装了原厂内置高德导航、没有独立高德 App，
+                // 因此导航卡改为「打开原厂地图导航」入口。
+                if (isNetaVehicle()) {
+                    pip.pickText = "打开原厂地图导航"
+                    pipSecondary.pickText = "打开原厂地图导航"
+                    pip.onPickApp = { openNetaMap() }
+                    pipSecondary.onPickApp = { openNetaMap() }
+                } else {
+                    pip.onPickApp = { showPipPicker(false) }
+                    pipSecondary.onPickApp = { showPipPicker(true) }
+                }
                 // 副画的承载应用**真的启动落地**之后，把焦点回收给主画。
                 //
                 // Android 9 全局只有一个 resumed 槽：副画这条 `startActivity` 一落地，
@@ -1867,8 +1877,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 // 画中画上方三个点
                 // 单击 → 左右换位并保存；长按 → 打开画中画应用选择器。
                 onPipSwapSides = { navPage.toggleSidesSwapped() }
-                onPipPickApp = { showPipPicker(false) }
-                onPipSecondaryPickApp = { showPipPicker(true) }
+                onPipPickApp = { if (isNetaVehicle()) openNetaMap() else showPipPicker(false) }
+                onPipSecondaryPickApp = { if (isNetaVehicle()) openNetaMap() else showPipPicker(true) }
             }
             // 第139轮：把换肤前**摘出来**的承载面交给新的承载面。
             //
@@ -2106,6 +2116,15 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private fun refreshPip() {
         if (!::navPage.isInitialized) return
         if (pipFullscreen) return
+        // 哪吒 L：ActivityView 隐藏 API 受限、跨屏启动应用被系统拒绝（普通安装没有
+        // INTERNAL_SYSTEM_WINDOW），且本车没有独立高德 App。导航卡统一作为原厂地图导航入口。
+        if (isNetaVehicle()) {
+            navPage.pip.pickText = "打开原厂地图导航"
+            navPage.pip.setContentVisible(page == PAGE_NAV)
+            navPage.pip.showPlaceholder("打开原厂地图导航")
+            navPage.pipSecondary.hide()
+            return
+        }
         // 第112轮：桌面启动时**不要**唤起高德。
         //
         // 承载画中画 = `ActivityEmbed.embed` → `startActivity` = 真的启动高德。
@@ -2218,6 +2237,10 @@ class LauncherView(context: Context) : FrameLayout(context) {
      */
     private fun togglePipFullscreen() {
         if (!::navPage.isInitialized) return
+        if (isNetaVehicle()) {
+            openNetaMap()
+            return
+        }
         Logx.event(LogTags.NAV_UI, "画中画全屏切换", "to" to if (pipFullscreen) "还原" else "全屏", "pkg" to prefs.pipApp)
         if (pipFullscreen) {
             exitPipFullscreen()
@@ -3576,6 +3599,31 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private fun openCam360() {
         if (openNetaAvm()) return
         showCam()
+    }
+
+    /**
+     * 哪吒 L 原厂地图导航入口。
+     * 本车机没有独立高德 App（高德地图集成在原厂 `com.hozonauto.launcher` 桌面里），
+     * 普通安装也无法把其它应用嵌进 VirtualDisplay 画中画；点击导航卡时打开原厂地图导航。
+     */
+    private fun openNetaMap(): Boolean {
+        if (!isNetaVehicle()) return false
+        return runCatching {
+            val intent = Intent().apply {
+                setClassName(
+                    "com.hozonauto.launcher",
+                    "com.hozonauto.navlbs.home.mvvm.ui.activity.MainHomeActivity",
+                )
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            Logx.event(LogTags.NAV_UI, "哪吒 L：打开原厂地图导航")
+            true
+        }.getOrElse {
+            Logx.w(LogTags.NAV_UI, "哪吒 L：原厂地图导航启动失败", it)
+            toast("原厂地图导航启动失败")
+            false
+        }
     }
 
     private fun toggleClimate() {

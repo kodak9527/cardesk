@@ -20,9 +20,14 @@
 本仓库在保留原版 CarDesk 全部界面与功能的基础上，增加了**哪吒 L（HZEP32 车机）专用适配构建**：
 
 - 包名：`com.cardesk.netal`，应用名：**CarDesk 哪吒L桌面**，独立安装，可覆盖旧版适配包；原版其他车型构建保持不变。
-- 新版输出：`app/build/netalFull/CarDesk-NetaL-Desktop-1.7.3.apk`
+- 新版输出：`app/build/netalFull/CarDesk-NetaL-Desktop-1.7.4.apk`
 - 构建：`powershell -ExecutionPolicy Bypass -File tools/build_netal.ps1`
 - 属性与通道测试：`powershell -ExecutionPolicy Bypass -File tools/netal-test/run.ps1`
+- 媒体卡片（通知使用权）授权命令：
+
+```bash
+adb -s 10.0.0.2:15555 shell cmd notification allow_listener com.cardesk.netal/com.cardesk.launcher.core.media.MediaNotificationListener
+```
 
 ### 哪吒 L 适配要点
 
@@ -34,6 +39,8 @@
 | 增程双能源 | 通过已授权的 `DUMP` 只读通道读取动力电池 SOC、油量、纯电续航、燃油续航、总里程；综合续航为油电相加，缺失项显示未知 |
 | 360 影像 | Dock / 快捷车控 / 车况页入口启动原厂 360 全景（显式启动 `com.hozonauto.panoramic.avm/.EpJ3SplitMainActivity`）；普通应用无权发送原厂受保护广播 |
 | 空调类按键 | Dock 电源/温度/风量/除霜等、首页快捷车控、车况页空调入口在无特权时打开原厂空调应用 `com.hozonauto.hvac` |
+| 通用媒体音乐卡 | 已授权通知使用权后可读取任意音乐 App 的 MediaSession（蓝牙音乐、本地电台、第三方音乐等）；导航页音乐卡、Dock 媒体卡与歌词随会话刷新 |
+| 地图导航卡 | 哪吒 L 没有独立高德 App，且普通安装无法跨屏嵌入应用；导航页地图卡改为「打开原厂地图导航」，点击打开原厂 `com.hozonauto.launcher` 高德导航界面 |
 | 应用抽屉、首页、返回、分屏切页 | 分屏/全屏下均可用；应用可正常启动 |
 | 原厂设置入口 | 优先打开哪吒 L 原厂设置 `com.hozon.settings` |
 
@@ -46,7 +53,16 @@
 ### 当前已知限制
 
 - **Home 键接管尚未实现**：按原车 Home 键仍由系统直接回到原厂桌面；CarDesk 默认 HOME 不会自动获得全屏。
-- **原厂语音形象悬浮窗**属于系统应用 `com.aispeech.lyra.view`（`NAVIGATION_BAR_PANEL` 窗口），普通应用无权隐藏；需要在系统层关闭/禁用语音形象，CarDesk 无法单独覆盖它。
+- **原厂语音形象悬浮窗**属于系统应用 `com.aispeech.lyra.view`（`NAVIGATION_BAR_PANEL` 窗口，uid 1000），会盖在 CarDesk 左上角之上，普通应用无权隐藏。要完全隐藏只能停用原厂语音形象组件（会同时失去语音的视觉交互，语音守护/适配服务仍在，可随时恢复）：
+
+```bash
+adb -s 10.0.0.2:15555 shell pm disable-user --user 0 com.aispeech.lyra.view
+# 停用后重启车机可确保该进程完全退出；恢复：
+adb -s 10.0.0.2:15555 shell pm enable com.aispeech.lyra.view
+```
+
+- **画中画嵌入 / 双画中画**：哪吒 L 普通安装无法调用隐藏的 `ActivityView`，自建 VirtualDisplay 跨屏启动又被系统以 `Permission Denial ... launchDisplayId` 拒绝（`INTERNAL_SYSTEM_WINDOW` 不可由 ADB 授予），且车机没有独立高德 App；因此导航页地图卡改为原厂地图导航入口，双画中画在此版本不可用。
+- **媒体音乐卡需要通知使用权**：哪吒 L 系统没有 `ACTION_NOTIFICATION_LISTENER_SETTINGS` 设置页，需用上文 ADB 命令授权一次（同一包名升级保留授权），否则只能显示“暂无播放”。
 - 哪吒 L 普通安装无法获得 `CONTROL_CAR_CLIMATE`、`CAR_VENDOR_EXTENSION` 等签名/特权权限，因此车控按键走原厂应用；不同固件或权限授予情况可能不同，以实车为准。
 - 360 界面由原厂 AVM 应用渲染，左侧 2D 鸟瞰图的鱼眼投影拉伸属于原厂 AVM 的显示方式；右侧单摄像头与 3D 视图正常。
 
