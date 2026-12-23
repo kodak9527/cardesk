@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 仅用于获取系统分配的 TYPE_ACCESSIBILITY_OVERLAY(2032) WindowToken，
+     让哪吒 L 特权包在没有 INTERNAL_SYSTEM_WINDOW 时也能把全局 Dock 盖在原厂底栏上。 -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagDefault"
+    android:canRetrieveWindowContent="false"
+    android:description="@string/app_name"
+    android:notificationTimeout="100" />

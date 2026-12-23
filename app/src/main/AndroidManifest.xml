@@ -131,6 +131,21 @@
             </intent-filter>
         </service>
 
+        <!-- 哪吒 L 全局 Dock 的 AccessibilityService：不读取界面，只用于取得
+             TYPE_ACCESSIBILITY_OVERLAY(2032) 的 WindowToken，盖过原厂 Launcher NavBar。 -->
+        <service
+            android:name=".core.dock.NetaDockAccessibilityService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/neta_dock_accessibility" />
+        </service>
+
         <!-- 全局 Dock 宿主（第八十七轮）：前台服务 + 常驻窗口。
              exported=false：只由本应用（桌面 / 开机广播 / 设置页）拉起，
              不接受外部应用绑定或 startService。 -->

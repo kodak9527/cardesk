@@ -38,10 +38,25 @@ internal class NetaLGateway(private val context: Context) : VehicleGateway {
                 proc.inputStream.bufferedReader().useLines { NetaEnergy.parse(it) }
             } finally { proc.destroy() }
         }.onFailure { android.util.Log.w("CarDesk/NetaL","诊断不可用：${it.javaClass.simpleName}") }.getOrNull()
-        if (sample != lastEnergy || sampledAt < 0) {
-            android.util.Log.i("CarDesk/NetaL","增程诊断可用：电量=${sample?.batteryPct != null} 电程=${sample?.electricKm != null} 油程=${sample?.fuelKm != null} 油量=${sample?.fuelPct != null} 里程=${sample?.odometer != null}")
+        // 特权安装（CAR_VENDOR_EXTENSION 已授予）后直接读 HZ 属性，不依赖诊断快照里是否还有历史事件。
+        val direct = NetaEnergy(
+            electricKm = number(557844019)?.toInt()?.takeIf { it in 0..2000 },
+            fuelKm = number(559941121)?.toInt()?.takeIf { it in 0..3000 },
+            fuelPct = number(557846418)?.toInt()?.takeIf { it in 0..100 },
+            batteryPct = number(559941152)?.toInt()?.takeIf { it in 0..100 },
+            odometer = number(559941208)?.toInt()?.takeIf { it in 0..2000000 },
+        )
+        val merged = NetaEnergy(
+            electricKm = direct.electricKm ?: sample?.electricKm,
+            fuelKm = direct.fuelKm ?: sample?.fuelKm,
+            fuelPct = direct.fuelPct ?: sample?.fuelPct,
+            batteryPct = direct.batteryPct ?: sample?.batteryPct,
+            odometer = direct.odometer ?: sample?.odometer,
+        )
+        if (merged != lastEnergy || sampledAt < 0) {
+            android.util.Log.i("CarDesk/NetaL","增程能源：电量=${merged.batteryPct} 电程=${merged.electricKm} 油程=${merged.fuelKm} 油量=${merged.fuelPct} 里程=${merged.odometer}")
         }
-        lastEnergy = sample
+        lastEnergy = merged
         sampledAt = now
     }
 
@@ -119,7 +134,6 @@ internal class NetaLGateway(private val context: Context) : VehicleGateway {
     override fun unregisterListener(listener: (Int,Int,Int)->Unit) { listeners.remove(listener) }
 
     private fun number(id: Int, area: Int = 0): Double? {
-        if (visible?.contains(id) == false) return null
         val s = service
         if (s == null) return CarProperties.readNumber(id,area)?.takeIf { it.isFinite() }
         return runCatching {
@@ -170,7 +184,6 @@ internal class NetaLGateway(private val context: Context) : VehicleGateway {
     }
 
     private fun floatArray(id: Int, area: Int = 0): FloatArray? {
-        if (visible?.contains(id) == false) return null
         val s = service
         if (s != null) {
             val value = runCatching {
@@ -233,23 +246,25 @@ internal class NetaLGateway(private val context: Context) : VehicleGateway {
 
     private fun write(f: Int, zone: Int, value: Number): Boolean {
         val prop = properties[f] ?: return false
-        if (visible?.contains(prop) == false) {
-            error = "车机未开放此项空调控制权限"
-            return false
-        }
         if (!isConnected()) return false
         return runCatching {
             val a = area(f,zone)
-            val s = service
-            if (s != null) {
-                val type = Class.forName("android.car.hardware.CarPropertyValue")
-                val obj = type.getConstructor(Integer.TYPE,Integer.TYPE,Any::class.java).newInstance(prop,a,value)
-                Class.forName(propertyClass).getMethod("setProperty",type).invoke(s,obj)
-            } else {
-                val m = checkNotNull(CarProperties.manager())
+            // 必须优先走 CarPropertyManager.setIntProperty/setFloatProperty（参考 uni-launcher-neta）；
+            // Android 11 的 ICarProperty.setProperty 签名带回调 listener，旧的一参数反射会抛
+            // NoSuchMethodException。CarPropertyManager 不可用时再按两参数 AIDL 兜底。
+            val m = runCatching { CarProperties.manager() }.getOrNull()
+            if (m != null) {
                 val method = if (value is Float) "setFloatProperty" else "setIntProperty"
                 val type = if (value is Float) java.lang.Float.TYPE else Integer.TYPE
                 m.javaClass.getMethod(method,Integer.TYPE,Integer.TYPE,type).invoke(m,prop,a,value)
+            } else {
+                val s = checkNotNull(service)
+                val cpvClass = Class.forName("android.car.hardware.CarPropertyValue")
+                val obj = cpvClass.getConstructor(Integer.TYPE,Integer.TYPE,Any::class.java)
+                    .newInstance(prop,a,value)
+                val listenerClass = Class.forName("android.car.hardware.property.ICarPropertyEventListener")
+                Class.forName(propertyClass).getMethod("setProperty",cpvClass,listenerClass)
+                    .invoke(s,obj,null)
             }
             error = null
             true

@@ -163,6 +163,15 @@ class GlobalDockService : Service() {
     private var nativeInsets = false
     private var insetsAttemptRunning = false
 
+    /**
+     * 哪吒 L 特权包拿不到 signature 级 INTERNAL_SYSTEM_WINDOW（2024 面板），
+     * 但仍持有 SYSTEM_ALERT_WINDOW。此时改用 TYPE_ACCESSIBILITY_OVERLAY(2032)：
+     * 窗口层级 31（311000）高于原厂 Launcher NavBar 的 24（241000），
+     * 需要配合 [NetaDockAccessibilityService] 取得系统分配的 overlay WindowToken。
+     */
+    private var useAccessibilityOverlay = false
+    private var failedOverlayToken: android.os.IBinder? = null
+
     private var tick = 0
 
     /** 媒体状态变化 → 立刻重绑 Dock / 槽位条的媒体卡（进度条另外靠 ticker 拉）。 */
@@ -207,6 +216,8 @@ class GlobalDockService : Service() {
             if (tick % HVAC_REFRESH_TICKS == 0) bindHvac()
             // 快捷应用的图标 / 应用名偶尔会变（装/卸应用），低频重绑即可。
             if (tick % QUICK_APP_REFRESH_TICKS == 0) bindQuickApps()
+            // 哪吒 L：开机阶段无障碍列表可能被系统清理/延迟绑定，低频重试并切换 2032/2038。
+            if (tick % 5 == 0) ensureNetaAccessibilityOverlay()
             // 第159轮：底部占位采样（**只读**，不改任何运行时行为）。
             // 诊断页在桌面进程、服务在服务进程，所以采样结果落盘给诊断页读。
             if (tick % BOTTOM_PROBE_TICKS == 0) writeBottomProbe()
@@ -233,7 +244,11 @@ class GlobalDockService : Service() {
             this,
             mapOf(
                 "采样时刻" to SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date()),
-                "窗口类型" to if (nativeInsets) "2024 导航栏面板" else "2038 普通悬浮窗",
+                "窗口类型" to when {
+                    nativeInsets -> "2024 导航栏面板"
+                    useAccessibilityOverlay -> "2032 无障碍悬浮层"
+                    else -> "2038 普通悬浮窗"
+                },
                 "窗口可见" to (view?.visibility == View.VISIBLE),
                 "覆盖包enabled" to runCatching { NavInsets.applied(this) }.getOrDefault(false),
                 "导航栏实测px" to DockBottomProbe.systemNavBarHeightPx(this),
@@ -338,6 +353,13 @@ class GlobalDockService : Service() {
         packageName == "com.cardesk.netal" &&
             checkSelfPermission("android.permission.INTERNAL_SYSTEM_WINDOW") == 0
 
+    private fun canNetaAccessibilityOverlay(): Boolean {
+        val token = NetaDockAccessibilityService.overlayToken ?: return false
+        return packageName == "com.cardesk.netal" &&
+            token !== failedOverlayToken &&
+            runCatching { Settings.canDrawOverlays(this) }.getOrDefault(false)
+    }
+
     /**
      * 建窗口：整棵视图只 `addView` 这一次。
      */
@@ -345,6 +367,12 @@ class GlobalDockService : Service() {
         installDebugHooks()
         if (root != null) return
         nativeInsets = runCatching { NavInsets.applied(this) }.getOrDefault(false) || canNetaSystemPanel()
+        if (!nativeInsets && packageName == "com.cardesk.netal" &&
+            NetaDockAccessibilityService.overlayToken == null
+        ) {
+            NetaDockAccessibilityService.ensureEnabled(this)
+        }
+        useAccessibilityOverlay = !nativeInsets && canNetaAccessibilityOverlay()
 
         val layer = FrameLayout(this).apply {
             // 设计层自己不画东西，Dock / 槽位条的坐标直接按 1920×112 板子摆。
@@ -384,6 +412,43 @@ class GlobalDockService : Service() {
         bindQuickApps()
         bindSlotBarMedia()
         updateVisibility()
+    }
+
+    /** 哪吒 L：确保无障碍 token 服务已登记；token 到达/丢失时切换 2032/2038 窗口。 */
+    private fun ensureNetaAccessibilityOverlay() {
+        if (nativeInsets || packageName != "com.cardesk.netal") return
+        if (!useAccessibilityOverlay && NetaDockAccessibilityService.overlayToken == null) {
+            NetaDockAccessibilityService.ensureEnabled(this)
+        }
+        trySwitchToAccessibilityOverlay()
+    }
+
+    /**
+     * 无障碍服务刚连上或断开时，在 2032 与 2038 之间重建全局 Dock 窗口。
+     */
+    private fun trySwitchToAccessibilityOverlay() {
+        if (nativeInsets) return
+        val wantOverlay = packageName == "com.cardesk.netal" && canNetaAccessibilityOverlay()
+        if (root != null && wantOverlay == useAccessibilityOverlay) return
+        val view = root
+        if (view != null) {
+            Logx.i(
+                LogTags.DOCK,
+                "重建全局 Dock 窗口",
+                "from" to (if (useAccessibilityOverlay) 2032 else 2038),
+                "to" to (if (wantOverlay) 2032 else 2038),
+            )
+            runCatching { windowManager.removeViewImmediate(view) }
+                .onFailure { Logx.w(LogTags.DOCK, "移除旧全局 Dock 窗口失败", it) }
+        }
+        root = null
+        designLayer = null
+        dock = null
+        slotBar = null
+        params = null
+        showing = false
+        useAccessibilityOverlay = false
+        startWindow()
     }
 
     /** 在设计层统一挂载「设计 Dock」（导航栏样式与槽位条设置已下线，忽略旧偏好残留）。 */
@@ -515,14 +580,24 @@ class GlobalDockService : Service() {
      * 契约要求「拿不到 RRO 时一切照常」，所以这里必须能退。
      */
     private fun addViewWithFallback(view: View, lp: WindowManager.LayoutParams): Boolean {
+        val attemptedOverlayToken = if (useAccessibilityOverlay) NetaDockAccessibilityService.overlayToken else null
+        val wasAccessibilityOverlay = useAccessibilityOverlay
         val first = runCatching { windowManager.addView(view, lp) }
-        if (first.isSuccess) return true
+        if (first.isSuccess) {
+            if (useAccessibilityOverlay) failedOverlayToken = null
+            return true
+        }
+        if (wasAccessibilityOverlay && attemptedOverlayToken != null) {
+            failedOverlayToken = attemptedOverlayToken
+        }
         Logx.w(
             LogTags.DOCK,
-            "全局 Dock 窗口（2024 导航栏面板）添加失败，退回 2038 悬浮窗",
+            "全局 Dock 窗口（type=${lp.type}）添加失败，退回 2038 悬浮窗",
             first.exceptionOrNull() ?: Throwable("addView failed"),
         )
         nativeInsets = false
+        useAccessibilityOverlay = false
+        lp.token = null
         lp.type = TYPE_APPLICATION_OVERLAY
         if (!runCatching { Settings.canDrawOverlays(this) }.getOrDefault(false)) {
             Logx.w(LogTags.DOCK, "没有 SYSTEM_ALERT_WINDOW，全局 Dock 无法显示")
@@ -543,7 +618,12 @@ class GlobalDockService : Service() {
      */
     private fun buildParams(): WindowManager.LayoutParams =
         WindowManager.LayoutParams().apply {
-            type = if (nativeInsets) TYPE_NAVIGATION_BAR_PANEL else TYPE_APPLICATION_OVERLAY
+            type = when {
+                nativeInsets -> TYPE_NAVIGATION_BAR_PANEL
+                useAccessibilityOverlay -> TYPE_ACCESSIBILITY_OVERLAY
+                else -> TYPE_APPLICATION_OVERLAY
+            }
+            if (useAccessibilityOverlay) token = NetaDockAccessibilityService.overlayToken
             format = PixelFormat.TRANSLUCENT
             gravity = Gravity.TOP or Gravity.LEFT
             @Suppress("DEPRECATION")
@@ -1576,11 +1656,23 @@ class GlobalDockService : Service() {
          */
         private const val TYPE_NAVIGATION_BAR_PANEL = 2024
 
+        /**
+         * `TYPE_ACCESSIBILITY_OVERLAY`（2032）：窗口层级 31，高于 `TYPE_NAVIGATION_BAR`(24)。
+         * 需要 [NetaDockAccessibilityService] 提供 overlay WindowToken。
+         */
+        private const val TYPE_ACCESSIBILITY_OVERLAY = 2032
+
         /** `TYPE_APPLICATION_OVERLAY`（API 26+ 的普通悬浮窗类型）。 */
         private const val TYPE_APPLICATION_OVERLAY = 2038
 
         @Volatile
         private var active: GlobalDockService? = null
+
+        /** [NetaDockAccessibilityService] 连接成功、拿到 overlay token 后通知重建窗口。 */
+        fun onAccessibilityTokenChanged() {
+            val svc = active ?: return
+            svc.main.post { svc.trySwitchToAccessibilityOverlay() }
+        }
 
         /**
          * 是否**让位**给整屏覆盖页（设置页 `s01..s25`）。

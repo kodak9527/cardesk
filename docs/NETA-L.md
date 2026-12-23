@@ -7,7 +7,7 @@ Windows 工程根目录执行以下命令。需要 JDK 17、Android SDK 35、Bui
     powershell -ExecutionPolicy Bypass -File tools/build_netal.ps1
     powershell -ExecutionPolicy Bypass -File tools/netal-test/run.ps1
 
-安装 app/build/netalFull/CarDesk-NetaL-Desktop-1.8.0.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
+安装 app/build/netalFull/CarDesk-NetaL-Desktop-1.8.1.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
 
 ## 1.8.0 参考 uni-launcher-neta 的特权能力适配
 
@@ -21,21 +21,68 @@ Windows 工程根目录执行以下命令。需要 JDK 17、Android SDK 35、Bui
   - 距保养 `HZ_VEHICLE_REMAIN_KM 0x214006b0`、PM2.5 `HZ_HVAC_PM25_STATUS 0x214005fe`；
   - 车速备用通道 `HZ_SPEED_STATUS 0x2160064d`（float km/h）；
   - 空调/风扇/温度等既有 HZ ID 与 uni 表一致：`HZ_HVAC_POWER 0x2140051b`、`AC 0x21400517`、`AUTO 0x21400515`、`CYCLE 0x2140051a`、`DUAL/SYNC 0x21400516`、`BLOWER_SET 0x2140051c`、`TEMP_SET 0x2560051f`（float，C，16..31）、`TEMP_PLUS/MINUS 0x25400520/521`、`BLOWER_PLUS/MINUS 0x2140051d/1e`、`DRIVE_MODE_SET 0x2140062a`（1=ECO,2=SPORT,3=COMFORT）。
-- **普通安装回退不变**：`LauncherView` 通过 `INTERNAL_SYSTEM_WINDOW` 权限判断是否启用原版画中画；无权限时导航卡仍是「打开原厂地图导航」。`openNetaClimate()` 在未获 `CONTROL_CAR_CLIMATE` 时打开原厂空调，获权后走 `NetaLGateway` 直接读写。
-- **全局 Dock 层级**：`GlobalDockService` 在哪吒 L 特权安装（`INTERNAL_SYSTEM_WINDOW` 已授予）时直接使用 `TYPE_NAVIGATION_BAR_PANEL(2024)`，无需 RRO 预留区即可压过原厂 `Launcher NavBar`；`addView` 失败仍回退 `TYPE_APPLICATION_OVERLAY(2038)`。
+- **普通安装回退不变**：`LauncherView` 通过 `INTERNAL_SYSTEM_WINDOW` 权限判断是否启用原版画中画；无权限时导航卡仍是「打开原厂地图导航」。`openNetaClimate()` 在未获 `CONTROL_CAR_CLIMATE` 时打开原厂空调，获权后走 `NetaLGateway` 直接读写。**1.8.1 实车确认本 ROM 的 `INTERNAL_SYSTEM_WINDOW` 是纯 signature 权限，privapp 白名单拿不到，因此画中画仍走回退。**
+- **全局 Dock 层级**：1.8.0 原设计为特权安装后使用 `TYPE_NAVIGATION_BAR_PANEL(2024)`；实车发现 `INTERNAL_SYSTEM_WINDOW` 为纯 signature 无法授予，2024 添加被系统拒绝。1.8.1 改为通过自带的 `AccessibilityService` 取得 `TYPE_ACCESSIBILITY_OVERLAY(2032)` 的 WindowToken（层级 31 > 原厂 `Launcher NavBar` 的 24），见下文 1.8.1 节；任何情况下失败仍回退 `TYPE_APPLICATION_OVERLAY(2038)`。
 - **构建注入权限**：`tools/build_netal.ps1` 为哪吒包补充 `WRITE_SECURE_SETTINGS`、`READ_FRAME_BUFFER`、`ACTIVITY_EMBEDDING`、`MANAGE_ACTIVITY_STACKS`、`SET_APPOP`、`REAL_GET_TASKS`、`CAR_TIRES`、`CAR_MILEAGE`、`CAR_ENERGY_BATTERY`、`CAR_DYNAMICS_STATE` 等清单权限。
 - **系统部署资产**：
   - [system-patch/privapp-permissions-com.cardesk.netal.xml](../system-patch/privapp-permissions-com.cardesk.netal.xml)（参考 uni 白名单，包含 `INTERNAL_SYSTEM_WINDOW`、`CAR_VENDOR_EXTENSION`、`READ_FRAME_BUFFER`、`WRITE_SECURE_SETTINGS` 等）
   - [system-patch/hiddenapi-package-whitelist-cardesk-netal.xml](../system-patch/hiddenapi-package-whitelist-cardesk-netal.xml)（单独文件放 `/system/etc/sysconfig/`，不改设备已有 hiddenapi 白名单）
-  - [tools/push_netal_system_app.ps1](../tools/push_netal_system_app.ps1)（检查 root、探测 `/system` 可写后推送 APK/白名单并重启）
+  - [tools/push_netal_system_app.ps1](../tools/push_netal_system_app.ps1)（检查 root、尝试 remount 并探测 `/system` 可写后推送 APK/白名单，提示手动重启）
 
-### 实车验证与当前限制
+### 1.8.0 当时状态（历史）
 
-2026-12-24 在当前 HZEP32（`adb shell` 为 uid 0、SELinux Permissive、`ro.control_privapp_permissions=log`、`ro.boot.veritymode=enforcing`）：
+2026-12-24 解除 verity 前在 HZEP32（`adb shell` 为 uid 0、SELinux Permissive、`ro.control_privapp_permissions=log`、`ro.boot.veritymode=enforcing`）：
 - 普通安装 1.8.0 APK 成功，媒体监听授权仍保留，全屏桌面正常，无回归；
-- `/system` 只读（`mount -o remount,rw /` 返回 read-only），`push_netal_system_app.ps1` 探测后安全退出（exit 3），**未对系统分区做任何修改**；
-- 要真正启用特权能力，需要先解除 verity（如 `/system/bin/disable-verity` 或 fastboot `--disable-verity`，本机为 user 构建且 verity enforcing，工具提示仅 userdebug 可用）或使用可写系统分区的工程固件/overlay 方案后，再执行安装脚本并重启；
-- 特权安装后可验证：`dumpsys package com.cardesk.netal` 中 `INTERNAL_SYSTEM_WINDOW`/`CONTROL_CAR_CLIMATE`/`CAR_VENDOR_EXTENSION`/`CAR_TIRES` 等为 granted、`GlobalDockService` 日志窗口类型为 2024、Dock 空调按钮直接写 HZ 属性、导航页画中画可选应用；这些尚未在当前只读系统上实测。
+- `/system` 只读（`mount -o remount,rw /` 返回 read-only），`push_netal_system_app.ps1` 探测后安全退出（exit 3），未对系统分区做任何修改；
+- 之后完成解除 verity 与特权实装，结果见下一节 1.8.1。
+
+## 1.8.1 特权实装、空调直写与全局 Dock
+
+### 系统可写与特权安装
+
+2026-12-24 在本车执行 `/system/bin/set-verity-state 0` 并重启后：
+- `ro.boot.veritymode=disabled`，`mount` 显示 `/system` 为 overlayfs，`upperdir=/mnt/scratch/overlay/system/upper`，可写；`tools/push_netal_system_app.ps1` 内已增加 `mount -o remount,rw /system`；
+- 推送 1.8.1 APK（versionCode 5014）到 `/system/priv-app/CarDeskNetaL/CarDesk.apk`，并推送 privapp 权限 XML 与 hidden API 白名单后重启；
+- `pm path com.cardesk.netal` 为 `/system/priv-app/CarDeskNetaL/CarDesk.apk`，`dumpsys package` 显示 `PRIVILEGED` / `SYSTEM`；
+- 已授予：`CONTROL_CAR_CLIMATE`、`CAR_VENDOR_EXTENSION`、`CAR_TIRES`、`CAR_MILEAGE`、`CAR_DYNAMICS_STATE`、`CAR_ENERGY`、`CAR_ENERGY_BATTERY`、`ACTIVITY_EMBEDDING`、`WRITE_SECURE_SETTINGS`、`SYSTEM_ALERT_WINDOW`、`MEDIA_CONTENT_CONTROL`、`REAL_GET_TASKS`、`DUMP` 等；
+- 本 ROM 仍为纯 signature、privapp 白名单无法授予：`INTERNAL_SYSTEM_WINDOW`、`READ_FRAME_BUFFER`、`MANAGE_ACTIVITY_STACKS`、`SET_APPOP`。`INTERNAL_SYSTEM_WINDOW` 未授予也是 2024 面板与画中画不可直接使用的原因。
+
+### 空调 / 座椅直接写与 HZ 直读
+
+- 1.8.0 直接写失败根因：Android 11 的 `ICarProperty.setProperty` 签名是 `(CarPropertyValue, ICarPropertyEventListener)`，旧反射查找单参数方法抛 `NoSuchMethodException`；
+- 1.8.1 改为优先调用 `CarPropertyManager.setIntProperty/setFloatProperty`，不可用时再按带 listener 的两参数 AIDL 兜底；
+- 1.8.1 纯 system APK 实车验证（停车 P 挡）：
+  - 主驾温度 +：`[EVT] Dock 按键点击 key=temp+` → `写入空调温度 ... celsius=26.0 ... ok=true` → `车控写入成功 op=温度 channel=netal ok=true`，Hvac 状态回读 `temp=26.0/24.0`；
+  - 主驾温度 − 与电源关闭同样返回 `ok=true`，电源最终 `power=false`；
+  - `pm grant` 的 `DUMP`、`RECORD_AUDIO`、`appops SYSTEM_ALERT_WINDOW` 与通知监听授权在重启后保留；
+- 增程能源五项在特权包中直接读 HZ 属性并与 DUMP 结果合并；实车日志 `增程能源：电量=55 电程=164 油程=274 油量=31 里程=31008`（后续实测电量 56–68%、电程 167–202，随车辆状态变化），不再依赖诊断快照刷新；
+- 胎压 HZ `0x2161057f` 实车界面显示 2.48 / 2.42 / 2.45 / 2.45 bar；PM2.5 `0x214005fe`、距保养 `0x214006b0` 已接入 `VehicleInfo` 读取，未单独做数值核对；座椅加热/通风已接入读写映射，未做通电动作测试。
+
+### 全局 Dock（2032 无障碍悬浮层）
+
+- 问题：`GlobalDockService` 的 2024 面板需要 `INTERNAL_SYSTEM_WINDOW`；退回 2038 时，`dumpsys window` 显示 2038 层 `121000`，低于原厂 `Launcher NavBar` 的 `241000`，会被原厂底栏盖住；
+- 方案：新增 `NetaDockAccessibilityService`（不读取界面内容，`canRetrieveWindowContent=false`，仅用于取得系统分配的 `TYPE_ACCESSIBILITY_OVERLAY` token），`GlobalDockService` 用该 token 创建 2032 窗口；2032 层 `311000` 高于原厂 `241000`；
+- 特权包持有 `WRITE_SECURE_SETTINGS` 时，自动把 `com.cardesk.netal/com.cardesk.launcher.core.dock.NetaDockAccessibilityService` 追加到 `enabled_accessibility_services` 并保留车机已有服务；开机若被系统清理或延迟绑定，前台服务每 5 秒低频重试并在 2032/2038 间切换；
+- 实车验证：`dumpsys window` 的 `CarDesk 全局 Dock` 为 `ty=2032`、frame `[0,968][1920,112]`，在原厂空调应用上层显示且遮挡原厂底栏；点击全局 Dock 返回键可退出原厂空调回到 CarDesk，点击首页键可回原厂默认 HOME（遵循不修改默认 HOME 的约定）；截图见 `docs/neta-l/global-dock.png`；
+- 普通安装或未启用无障碍服务时仍回退 2038，不会崩溃；如系统清理了无障碍列表，1.8.1 的重试会重新追加。手动关闭时可把该组件从 `enabled_accessibility_services` 中删除。
+
+### 画中画仍未恢复
+
+hidden API 白名单已安装（日志 `隐藏 API 豁免 result=已放开 pkg=com.cardesk.netal`），但 `ActivityStackSupervisor.isCallerAllowedToLaunchOnDisplay` 对非 `INTERNAL_SYSTEM_WINDOW` 调用方要求目标 Activity 声明可嵌入且具备 `ACTIVITY_EMBEDDING`；原厂地图/设置/空调等目标 Manifest 均未声明 `allowEmbedded`，且本车没有独立高德 App。因此导航页地图卡仍为「打开原厂地图导航」，单/双画中画当前不可用。需要平台签名、可授予 `INTERNAL_SYSTEM_WINDOW` 的固件或可嵌入的独立地图 App 才能恢复。
+
+### 回退特权安装（1.8.1）
+
+以下命令在已连接本车的电脑执行。若系统有 data 层更新包，先 `pm uninstall-system-updates com.cardesk.netal`；然后删除系统层文件、移除无障碍组件、清理全局 Dock 的 policy 并恢复 verity：
+
+```
+adb -s 10.0.0.2:15555 shell "mount -o remount,rw /system; rm -rf /system/priv-app/CarDeskNetaL /system/etc/permissions/privapp-permissions-com.cardesk.netal.xml /system/etc/sysconfig/hiddenapi-package-whitelist-cardesk-netal.xml"
+adb -s 10.0.0.2:15555 shell "settings delete global policy_control"
+adb -s 10.0.0.2:15555 shell "settings put secure enabled_accessibility_services 'com.aispeech.lyra.daemon/com.aispeech.unit.smartapp.model.AccessibilityActionService:io.github.netamade/io.github.netamade.core.service.CoreAccessibilityService:com.neta.isulewtools/com.neta.isulewtools.service.ForegroundAppMonitorService'"
+adb -s 10.0.0.2:15555 shell "/system/bin/set-verity-state 1"
+adb -s 10.0.0.2:15555 reboot
+```
+
+说明：原车恢复后原厂默认 HOME 未改动；`enabled_accessibility_services` 的原始列表以车机当前为准，以上为本次记录到的三项。`set-verity-state 1` 恢复 verity 后重启，overlayfs 写入层不再生效。
 
 ## HZEP32 实车适配
 
