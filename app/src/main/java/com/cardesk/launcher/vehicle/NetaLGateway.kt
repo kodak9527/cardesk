@@ -49,8 +49,14 @@ internal class NetaLGateway(private val context: Context) : VehicleGateway {
         H.AUTO to 557843733, H.TEMP_DUAL to 557843734, H.AC to 557843735,
         H.AC_MAX to 557843736, H.CIRCULATION to 557843738, H.POWER to 557843739,
         H.FAN_SPEED to 557843740, H.BLOWING to 557843746, H.DEFROST_FRONT to 557843967,
-        H.DEFROST_REAR to 591398169, H.TEMP to 627049759
+        H.DEFROST_REAR to 591398169, H.TEMP to 627049759,
+        // 参考 HZEP32 适配资料（uni-launcher-neta）：座椅加热/通风 0..3，area 1=主驾 4=副驾
+        H.SEAT_HEAT to 624952679, H.SEAT_VENT to 624952678
     )
+    private val TIRE_PRESSURE_ID = 560006527   // 0x2161057f HZ_BDCS4_TYRE_PRESSURE float[4] kPa
+    private val MAINTENANCE_ID = 557844144     // 0x214006b0 HZ_VEHICLE_REMAIN_KM
+    private val PM25_ID = 557843966            // 0x214005fe HZ_HVAC_PM25_STATUS
+    private val SPEED_FALLBACK_ID = 559941197   // 0x2160064d HZ_SPEED_STATUS float km/h
     private val modes = listOf(1,2,4,3,5,6,7)
     private val cycles = listOf(H.CIRC_INNER,H.CIRC_OUTSIDE,H.CIRC_AUTO)
     private val propertyClass = "android.car.hardware.property.ICarProperty"
@@ -81,8 +87,14 @@ internal class NetaLGateway(private val context: Context) : VehicleGateway {
                 readings = Readings(speed(), android.os.SystemClock.elapsedRealtime())
                 val snapshot = readAll()
                 snapshot.forEach { (f,v) -> listeners.forEach { it(f,H.ZONE_DRIVER,v) } }
-                readValue(H.TEMP,H.ZONE_PASSENGER)?.let { v ->
-                    listeners.forEach { it(H.TEMP,H.ZONE_PASSENGER,v) }
+                for ((func, zone) in listOf(
+                    H.TEMP to H.ZONE_PASSENGER,
+                    H.SEAT_HEAT to H.ZONE_PASSENGER,
+                    H.SEAT_VENT to H.ZONE_PASSENGER,
+                    H.SEAT_HEAT to H.ZONE_DRIVER,
+                    H.SEAT_VENT to H.ZONE_DRIVER,
+                )) {
+                    readValue(func, zone)?.let { v -> listeners.forEach { it(func, zone, v) } }
                 }
             }.onFailure { error = it.message }
         },0,2,TimeUnit.SECONDS)
@@ -143,10 +155,45 @@ internal class NetaLGateway(private val context: Context) : VehicleGateway {
         return BodyState.Result(false in all || null !in all, all.all { it == true },doors,hood,trunk,id)
     }
     fun odometer() = energy()?.odometer ?: number(559941208)?.takeIf { it in 0.0..2000000.0 }?.toInt()
-    fun speed() = (number(559941267) ?: number(291504647)?.times(3.6))?.takeIf { it in 0.0..300.0 }?.toInt()
+    fun speed() = (number(559941267) ?: number(SPEED_FALLBACK_ID) ?: number(291504647)?.times(3.6))
+        ?.takeIf { it in 0.0..300.0 }?.toInt()
+
+    fun maintenanceKm(): Int? = number(MAINTENANCE_ID)?.toInt()?.takeIf { it in 1..100000 }
+    fun pm25(): Int? = number(PM25_ID)?.toInt()?.takeIf { it in 1..2000 }
+
+    override fun tirePressures(): FloatArray? {
+        val raw = floatArray(TIRE_PRESSURE_ID) ?: return null
+        if (raw.size < 4) return null
+        val values = FloatArray(4) { i -> raw[i].takeIf { it.isFinite() && it > 0f } ?: return null }
+        // HZ 属性单位为 kPa（约 240）；CarDesk 胎压展示按 /100 转 bar。若固件直接回 bar 则补齐量纲。
+        return if (values.max() < 10f) FloatArray(4) { values[it] * 100f } else values
+    }
+
+    private fun floatArray(id: Int, area: Int = 0): FloatArray? {
+        if (visible?.contains(id) == false) return null
+        val s = service
+        if (s != null) {
+            val value = runCatching {
+                val v = Class.forName(propertyClass).getMethod("getProperty", Integer.TYPE, Integer.TYPE)
+                    .invoke(s, id, area) ?: return@runCatching null
+                if (v.javaClass.getMethod("getStatus").invoke(v) != 0) return@runCatching null
+                v.javaClass.getMethod("getValue").invoke(v)
+            }.onFailure {
+                if (it.cause is android.os.DeadObjectException) service = null
+            }.getOrNull()
+            return toFloats(value)
+        }
+        return null
+    }
+
+    private fun toFloats(value: Any?): FloatArray? = when (value) {
+        is FloatArray -> value
+        is Array<*> -> FloatArray(value.size) { (value[it] as? Number)?.toFloat() ?: Float.NaN }
+        else -> null
+    }
 
     private fun area(f: Int, zone: Int) = when(f) {
-        H.TEMP -> zone
+        H.TEMP, H.SEAT_HEAT, H.SEAT_VENT -> zone
         H.DEFROST_REAR -> 2
         else -> 0
     }
@@ -163,6 +210,7 @@ internal class NetaLGateway(private val context: Context) : VehicleGateway {
             H.CIRCULATION -> cycles.getOrNull(raw)
             H.BLOWING -> modes.indexOf(raw).takeIf { it >= 0 }?.let { HvacCodec.blowingRaw(it) }
             H.FAN_SPEED -> raw.takeIf { it in 0..10 }?.let { HvacCodec.fanRaw(it) }
+            H.SEAT_HEAT, H.SEAT_VENT -> raw.takeIf { it in 0..3 }?.let { HvacCodec.seatRaw(f, it) }
             else -> raw.takeIf { it in 0..1 }
         }
     }
@@ -177,6 +225,7 @@ internal class NetaLGateway(private val context: Context) : VehicleGateway {
             H.CIRCULATION -> cycles.indexOf(value).takeIf { it >= 0 }
             H.BLOWING -> modes.getOrNull(value-H.BLOWING_FACE)
             H.FAN_SPEED -> if (value == 0) 0 else (value-H.FAN_SPEED).takeIf { it in 1..H.FAN_MAX }
+            H.SEAT_HEAT, H.SEAT_VENT -> HvacCodec.seatLevel(f, value).takeIf { it in 0..3 }
             else -> value.takeIf { it in 0..1 }
         } ?: return false
         return write(f,zone,raw)

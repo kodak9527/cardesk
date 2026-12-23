@@ -331,12 +331,20 @@ class GlobalDockService : Service() {
     // ---------------------------------------------------------------- 窗口
 
     /**
+     * 哪吒 L 特权安装（/system/priv-app + INTERNAL_SYSTEM_WINDOW）后不需要 RRO 预留区，
+     * 直接使用 TYPE_NAVIGATION_BAR_PANEL(2024) 盖过原厂 Launcher NavBar（参考 uni-launcher-neta）。
+     */
+    private fun canNetaSystemPanel(): Boolean =
+        packageName == "com.cardesk.netal" &&
+            checkSelfPermission("android.permission.INTERNAL_SYSTEM_WINDOW") == 0
+
+    /**
      * 建窗口：整棵视图只 `addView` 这一次。
      */
     private fun startWindow() {
         installDebugHooks()
         if (root != null) return
-        nativeInsets = runCatching { NavInsets.applied(this) }.getOrDefault(false)
+        nativeInsets = runCatching { NavInsets.applied(this) }.getOrDefault(false) || canNetaSystemPanel()
 
         val layer = FrameLayout(this).apply {
             // 设计层自己不画东西，Dock / 槽位条的坐标直接按 1920×112 板子摆。
@@ -1678,7 +1686,9 @@ class GlobalDockService : Service() {
             }
             val overlay = runCatching { Settings.canDrawOverlays(app) }.getOrDefault(false)
             val navInsetsSupported = runCatching { NavInsets.supported(app) }.getOrDefault(false)
-            if (!overlay && !navInsetsSupported) {
+            val systemPanel = app.packageName == "com.cardesk.netal" &&
+                app.checkSelfPermission("android.permission.INTERNAL_SYSTEM_WINDOW") == 0
+            if (!overlay && !navInsetsSupported && !systemPanel) {
                 Logx.i(LogTags.DOCK, "全局 Dock 未启动：缺少悬浮窗授权，且无法接管原车导航栏")
                 return
             }

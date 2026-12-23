@@ -20,7 +20,7 @@
 本仓库在保留原版 CarDesk 全部界面与功能的基础上，增加了**哪吒 L（HZEP32 车机）专用适配构建**：
 
 - 包名：`com.cardesk.netal`，应用名：**CarDesk 哪吒L桌面**，独立安装，可覆盖旧版适配包；原版其他车型构建保持不变。
-- 新版输出：`app/build/netalFull/CarDesk-NetaL-Desktop-1.7.4.apk`
+- 新版输出：`app/build/netalFull/CarDesk-NetaL-Desktop-1.8.0.apk`
 - 构建：`powershell -ExecutionPolicy Bypass -File tools/build_netal.ps1`
 - 属性与通道测试：`powershell -ExecutionPolicy Bypass -File tools/netal-test/run.ps1`
 - 媒体卡片（通知使用权）授权命令：
@@ -40,9 +40,12 @@ adb -s 10.0.0.2:15555 shell cmd notification allow_listener com.cardesk.netal/co
 | 360 影像 | Dock / 快捷车控 / 车况页入口启动原厂 360 全景（显式启动 `com.hozonauto.panoramic.avm/.EpJ3SplitMainActivity`）；普通应用无权发送原厂受保护广播 |
 | 空调类按键 | Dock 电源/温度/风量/除霜等、首页快捷车控、车况页空调入口在无特权时打开原厂空调应用 `com.hozonauto.hvac` |
 | 通用媒体音乐卡 | 已授权通知使用权后可读取任意音乐 App 的 MediaSession（蓝牙音乐、本地电台、第三方音乐等）；导航页音乐卡、Dock 媒体卡与歌词随会话刷新 |
-| 地图导航卡 | 哪吒 L 没有独立高德 App，且普通安装无法跨屏嵌入应用；导航页地图卡改为「打开原厂地图导航」，点击打开原厂 `com.hozonauto.launcher` 高德导航界面 |
+| 地图导航卡 | 普通安装下哪吒 L 没有独立高德 App，且无法跨屏嵌入应用；导航页地图卡改为「打开原厂地图导航」，点击打开原厂 `com.hozonauto.launcher` 高德导航界面。特权安装（`INTERNAL_SYSTEM_WINDOW` + hiddenapi 白名单）后自动恢复原版画中画入口 |
 | 应用抽屉、首页、返回、分屏切页 | 分屏/全屏下均可用；应用可正常启动 |
 | 原厂设置入口 | 优先打开哪吒 L 原厂设置 `com.hozon.settings` |
+| 特权安装增强（1.8.0 准备） | 参考 [uni-launcher-neta](https://github.com/wudishiduomojimo324/uni-launcher-neta) 增加 `/system/priv-app` 安装脚本与权限白名单：获得权限后全局 Dock 使用 `TYPE_NAVIGATION_BAR_PANEL(2024)` 盖过原厂底栏；直接读写空调/座椅 HZ 属性；读取胎压/PM2.5/距保养；车机 HZ VHAL 属性表见 [docs/NETA-L.md](docs/NETA-L.md)。需要系统分区可写（解除 verity / 工程固件 / overlay），普通安装版自动保持原厂应用跳转回退 |
+
+> 特权安装脚本：`tools/push_netal_system_app.ps1`，权限白名单：[system-patch/privapp-permissions-com.cardesk.netal.xml](system-patch/privapp-permissions-com.cardesk.netal.xml)，hidden API 白名单：[system-patch/hiddenapi-package-whitelist-cardesk-netal.xml](system-patch/hiddenapi-package-whitelist-cardesk-netal.xml)。当前测试车机 `/system` 只读且 `veritymode=enforcing`，脚本会先探测并安全退出，不会直接改系统；要实装需要先解除 verity 或使用可写系统分区/工程固件。
 
 详细实测记录、权限说明、恢复命令与各版本变更见 [docs/NETA-L.md](docs/NETA-L.md)。
 

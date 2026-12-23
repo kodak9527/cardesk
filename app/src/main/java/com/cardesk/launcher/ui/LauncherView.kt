@@ -1858,7 +1858,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 // 哪吒 L 普通安装无法使用 ActivityView / 跨屏启动（需要平台签名或
                 // INTERNAL_SYSTEM_WINDOW），且车机只装了原厂内置高德导航、没有独立高德 App，
                 // 因此导航卡改为「打开原厂地图导航」入口。
-                if (isNetaVehicle()) {
+                if (isNetaVehicle() && !hasNetaSystemPrivilege()) {
                     pip.pickText = "打开原厂地图导航"
                     pipSecondary.pickText = "打开原厂地图导航"
                     pip.onPickApp = { openNetaMap() }
@@ -1877,8 +1877,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 // 画中画上方三个点
                 // 单击 → 左右换位并保存；长按 → 打开画中画应用选择器。
                 onPipSwapSides = { navPage.toggleSidesSwapped() }
-                onPipPickApp = { if (isNetaVehicle()) openNetaMap() else showPipPicker(false) }
-                onPipSecondaryPickApp = { if (isNetaVehicle()) openNetaMap() else showPipPicker(true) }
+                onPipPickApp = { if (isNetaVehicle() && !hasNetaSystemPrivilege()) openNetaMap() else showPipPicker(false) }
+                onPipSecondaryPickApp = { if (isNetaVehicle() && !hasNetaSystemPrivilege()) openNetaMap() else showPipPicker(true) }
             }
             // 第139轮：把换肤前**摘出来**的承载面交给新的承载面。
             //
@@ -2118,7 +2118,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         if (pipFullscreen) return
         // 哪吒 L：ActivityView 隐藏 API 受限、跨屏启动应用被系统拒绝（普通安装没有
         // INTERNAL_SYSTEM_WINDOW），且本车没有独立高德 App。导航卡统一作为原厂地图导航入口。
-        if (isNetaVehicle()) {
+        if (isNetaVehicle() && !hasNetaSystemPrivilege()) {
             navPage.pip.pickText = "打开原厂地图导航"
             navPage.pip.setContentVisible(page == PAGE_NAV)
             navPage.pip.showPlaceholder("打开原厂地图导航")
@@ -2237,7 +2237,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
      */
     private fun togglePipFullscreen() {
         if (!::navPage.isInitialized) return
-        if (isNetaVehicle()) {
+        if (isNetaVehicle() && !hasNetaSystemPrivilege()) {
             openNetaMap()
             return
         }
@@ -3559,6 +3559,11 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private fun isNetaVehicle() = runCatching {
         VehicleController.gateway is com.cardesk.launcher.vehicle.NetaLGateway
     }.getOrDefault(false)
+
+    /** 哪吒 L 以 /system/priv-app 特权应用安装并拿到 INTERNAL_SYSTEM_WINDOW 后才允许原版画中画。 */
+    private fun hasNetaSystemPrivilege(): Boolean =
+        context.packageName == "com.cardesk.netal" &&
+            context.checkSelfPermission("android.permission.INTERNAL_SYSTEM_WINDOW") == 0
 
     private fun openNetaClimate(): Boolean {
         if (!isNetaVehicle() || context.checkSelfPermission("android.car.permission.CONTROL_CAR_CLIMATE") == 0) return false

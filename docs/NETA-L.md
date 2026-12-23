@@ -7,7 +7,35 @@ Windows 工程根目录执行以下命令。需要 JDK 17、Android SDK 35、Bui
     powershell -ExecutionPolicy Bypass -File tools/build_netal.ps1
     powershell -ExecutionPolicy Bypass -File tools/netal-test/run.ps1
 
-安装 app/build/netalFull/CarDesk-NetaL-Desktop-1.7.4.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
+安装 app/build/netalFull/CarDesk-NetaL-Desktop-1.8.0.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
+
+## 1.8.0 参考 uni-launcher-neta 的特权能力适配
+
+参考公开项目 [wudishiduomojimo324/uni-launcher-neta](https://github.com/wudishiduomojimo324/uni-launcher-neta)（哪吒 HZEP32 适配，Apache-2.0 上游 UNI 桌面的 smali 补丁工程），在 CarDesk 中补齐特权安装所需文件与 HZ VHAL 属性映射。
+
+### 代码改动
+
+- **HZ VHAL 属性扩展**（`NetaLGateway`）：
+  - 座椅加热 `HZ_SEAT_HEAT_SET 0x25400567` / 座椅通风 `HZ_SEAT_VENT_SET 0x25400566`（area 1=主驾、4=副驾，level 0..3），接入 HvacIds 读写与主副驾轮询；
+  - 胎压 `HZ_BDCS4_TYRE_PRESSURE 0x2161057f`（float[4] kPa，按 CarDesk 口径 /100 显示 bar）；
+  - 距保养 `HZ_VEHICLE_REMAIN_KM 0x214006b0`、PM2.5 `HZ_HVAC_PM25_STATUS 0x214005fe`；
+  - 车速备用通道 `HZ_SPEED_STATUS 0x2160064d`（float km/h）；
+  - 空调/风扇/温度等既有 HZ ID 与 uni 表一致：`HZ_HVAC_POWER 0x2140051b`、`AC 0x21400517`、`AUTO 0x21400515`、`CYCLE 0x2140051a`、`DUAL/SYNC 0x21400516`、`BLOWER_SET 0x2140051c`、`TEMP_SET 0x2560051f`（float，C，16..31）、`TEMP_PLUS/MINUS 0x25400520/521`、`BLOWER_PLUS/MINUS 0x2140051d/1e`、`DRIVE_MODE_SET 0x2140062a`（1=ECO,2=SPORT,3=COMFORT）。
+- **普通安装回退不变**：`LauncherView` 通过 `INTERNAL_SYSTEM_WINDOW` 权限判断是否启用原版画中画；无权限时导航卡仍是「打开原厂地图导航」。`openNetaClimate()` 在未获 `CONTROL_CAR_CLIMATE` 时打开原厂空调，获权后走 `NetaLGateway` 直接读写。
+- **全局 Dock 层级**：`GlobalDockService` 在哪吒 L 特权安装（`INTERNAL_SYSTEM_WINDOW` 已授予）时直接使用 `TYPE_NAVIGATION_BAR_PANEL(2024)`，无需 RRO 预留区即可压过原厂 `Launcher NavBar`；`addView` 失败仍回退 `TYPE_APPLICATION_OVERLAY(2038)`。
+- **构建注入权限**：`tools/build_netal.ps1` 为哪吒包补充 `WRITE_SECURE_SETTINGS`、`READ_FRAME_BUFFER`、`ACTIVITY_EMBEDDING`、`MANAGE_ACTIVITY_STACKS`、`SET_APPOP`、`REAL_GET_TASKS`、`CAR_TIRES`、`CAR_MILEAGE`、`CAR_ENERGY_BATTERY`、`CAR_DYNAMICS_STATE` 等清单权限。
+- **系统部署资产**：
+  - [system-patch/privapp-permissions-com.cardesk.netal.xml](../system-patch/privapp-permissions-com.cardesk.netal.xml)（参考 uni 白名单，包含 `INTERNAL_SYSTEM_WINDOW`、`CAR_VENDOR_EXTENSION`、`READ_FRAME_BUFFER`、`WRITE_SECURE_SETTINGS` 等）
+  - [system-patch/hiddenapi-package-whitelist-cardesk-netal.xml](../system-patch/hiddenapi-package-whitelist-cardesk-netal.xml)（单独文件放 `/system/etc/sysconfig/`，不改设备已有 hiddenapi 白名单）
+  - [tools/push_netal_system_app.ps1](../tools/push_netal_system_app.ps1)（检查 root、探测 `/system` 可写后推送 APK/白名单并重启）
+
+### 实车验证与当前限制
+
+2026-12-24 在当前 HZEP32（`adb shell` 为 uid 0、SELinux Permissive、`ro.control_privapp_permissions=log`、`ro.boot.veritymode=enforcing`）：
+- 普通安装 1.8.0 APK 成功，媒体监听授权仍保留，全屏桌面正常，无回归；
+- `/system` 只读（`mount -o remount,rw /` 返回 read-only），`push_netal_system_app.ps1` 探测后安全退出（exit 3），**未对系统分区做任何修改**；
+- 要真正启用特权能力，需要先解除 verity（如 `/system/bin/disable-verity` 或 fastboot `--disable-verity`，本机为 user 构建且 verity enforcing，工具提示仅 userdebug 可用）或使用可写系统分区的工程固件/overlay 方案后，再执行安装脚本并重启；
+- 特权安装后可验证：`dumpsys package com.cardesk.netal` 中 `INTERNAL_SYSTEM_WINDOW`/`CONTROL_CAR_CLIMATE`/`CAR_VENDOR_EXTENSION`/`CAR_TIRES` 等为 granted、`GlobalDockService` 日志窗口类型为 2024、Dock 空调按钮直接写 HZ 属性、导航页画中画可选应用；这些尚未在当前只读系统上实测。
 
 ## HZEP32 实车适配
 
