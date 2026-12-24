@@ -158,6 +158,27 @@ class ShellStatusBar(context: Context) : View(context) {
             invalidate()
         }
 
+    /** 哪吒 L：状态栏无线充电标识是否显示。 */
+    var wirelessChargingVisible: Boolean = false
+        set(v) {
+            if (field == v) return
+            field = v
+            invalidate()
+        }
+
+    /**
+     * 无线充电状态：0=未无线充电，1=无线充电中，2=已充满。
+     * 数据来自 HZ_WPC_STATUS（1 待机 / 2 充电中 / 10 充满提醒）。
+     */
+    var wirelessChargingState: Int = WIRELESS_CHARGING_NONE
+        set(v) {
+            val next = v.coerceIn(WIRELESS_CHARGING_NONE, WIRELESS_CHARGING_FULL)
+            if (field == next) return
+            field = next
+            Logx.i(LogTags.SYS, "状态栏无线充电状态变化", "state" to next)
+            invalidate()
+        }
+
     /**
      * 连接类图标（蜂窝 / WiFi / 热点 / 蓝牙）的**真实状态**（第138轮）。
      *
@@ -657,6 +678,14 @@ class ShellStatusBar(context: Context) : View(context) {
             x -= BATTERY_ICON + ICON_GAP
         }
 
+        // 无线充电标识（哪吒 L）：未充电 / 充电中 / 已充满。
+        if (wirelessChargingVisible) {
+            drawIcon(canvas, x - BATTERY_ICON, cy - BATTERY_ICON / 2f, BATTERY_ICON) {
+                drawWirelessChargingIcon(it, 0f, 0f, wirelessChargingState, ink)
+            }
+            x -= BATTERY_ICON + ICON_GAP
+        }
+
         // 连接类图标（第138轮）：按真实状态 + 用户自定义显隐开关绘制；
         // 未连接的 WiFi / 未开启的蓝牙用弱色占位，点击打开原厂对应设置页。
         for (entry in renderSlots()) {
@@ -1097,6 +1126,45 @@ class ShellStatusBar(context: Context) : View(context) {
         }
     }
 
+    /** 无线充电标识（26×26 内部坐标系）：设备轮廓 + 无线充电板 + 闪电/对勾。 */
+    private fun drawWirelessChargingIcon(
+        canvas: Canvas,
+        x: Float,
+        y: Float,
+        state: Int,
+        ink: WallpaperContrast.Ink,
+    ) {
+        val activeColor = when (state) {
+            WIRELESS_CHARGING_ACTIVE, WIRELESS_CHARGING_FULL -> ink.accent
+            else -> ink.faint
+        }
+        val stroke = Paint(iconPaint).apply {
+            color = activeColor
+            strokeWidth = 2.4f
+        }
+        val fill = Paint(iconFill).apply { color = activeColor }
+        canvas.drawRoundRect(RectF(x + 6f, y + 2f, x + 20f, y + 19f), 3.2f, 3.2f, stroke)
+        canvas.drawRoundRect(RectF(x + 3f, y + 21.5f, x + 23f, y + 24.5f), 1.5f, 1.5f, fill)
+        when (state) {
+            WIRELESS_CHARGING_ACTIVE -> {
+                val bolt = Path().apply {
+                    moveTo(x + 14.2f, y + 4.8f)
+                    lineTo(x + 9.6f, y + 11.4f)
+                    lineTo(x + 12.7f, y + 11.4f)
+                    lineTo(x + 11.2f, y + 16.4f)
+                    lineTo(x + 16.4f, y + 9.2f)
+                    lineTo(x + 13.2f, y + 9.2f)
+                    close()
+                }
+                canvas.drawPath(bolt, fill)
+            }
+            WIRELESS_CHARGING_FULL -> {
+                canvas.drawLine(x + 9.4f, y + 11.0f, x + 12.2f, y + 13.8f, stroke)
+                canvas.drawLine(x + 12.2f, y + 13.8f, x + 16.8f, y + 8.2f, stroke)
+            }
+        }
+    }
+
     /** 未连接 WiFi 时的弱色 WiFi 控制图标（点按可进入原厂 WiFi 设置）。 */
     private fun drawWifiPlaceholder(canvas: Canvas, x: Float, y: Float) {
         val color = Skin.overlayTop.faint
@@ -1436,6 +1504,10 @@ class ShellStatusBar(context: Context) : View(context) {
 
         /** 没有电量数据时显示 `--%`。 */
         const val BATTERY_UNKNOWN = "--%"
+
+        const val WIRELESS_CHARGING_NONE = 0
+        const val WIRELESS_CHARGING_ACTIVE = 1
+        const val WIRELESS_CHARGING_FULL = 2
 
         /** [batteryPercent] 的「无数据」哨兵值。 */
         const val BATTERY_UNKNOWN_VALUE = -1

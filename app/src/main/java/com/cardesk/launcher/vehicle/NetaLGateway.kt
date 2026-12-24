@@ -136,6 +136,13 @@ internal class NetaLGateway(private val context: Context) : VehicleGateway {
     private val MAINTENANCE_ID = 557844144     // 0x214006b0 HZ_VEHICLE_REMAIN_KM
     private val PM25_ID = 557843966            // 0x214005fe HZ_HVAC_PM25_STATUS
     private val SPEED_FALLBACK_ID = 559941197   // 0x2160064d HZ_SPEED_STATUS float km/h
+    private val DRIVE_MODE_ID = 557844010      // 0x2140062a HZ_DRIVE_MODE_SET 1=节能 2=运动 3=舒适
+    private val POWER_MODE_ID = 557844094      // 0x2140067e HZ_POWER_MODE 0=OFF 1=ACC 2=ON 3=CRANK
+    private val LBATT_VOLTAGE_ID = 559943573   // 0x21600f95 HZ_LBATT_VOLTAGE 小电瓶电压 V
+    private val OIL_LOW_PRESSURE_ID = 557843972 // 0x21400604 HZ_PWRSYS_ENGINE_OIL_LOW_PRESSURE
+    private val COOLANT_REMAIN_KM_ID = 557844148 // 0x214006b4 HZ_COOLANT_REMAIN_KM
+    private val WPC_STATUS_ID = 557846272      // 0x21400f00 HZ_WPC_STATUS 1=待机 2=充电中 10=充满
+    private val WPC_ON_ID = 557846273          // 0x21400f01 HZ_WPC_ON 0=OFF 1=ON
     private val modes = listOf(1,2,4,3,5,6,7)
     private val cycles = listOf(H.CIRC_INNER,H.CIRC_OUTSIDE,H.CIRC_AUTO)
     private val propertyClass = "android.car.hardware.property.ICarProperty"
@@ -240,6 +247,63 @@ internal class NetaLGateway(private val context: Context) : VehicleGateway {
     fun maintenanceKm(): Int? = number(MAINTENANCE_ID)?.toInt()?.takeIf { it in 1..100000 }
     fun pm25(): Int? = number(PM25_ID)?.toInt()?.takeIf { it in 1..2000 }
 
+    fun powerMode(): Int? = number(POWER_MODE_ID)?.toInt()?.takeIf { it in 0..3 }
+
+    fun lbattVoltage(): Float? {
+        val raw = number(LBATT_VOLTAGE_ID)?.toFloat() ?: return null
+        return when {
+            raw in 5f..30f -> raw
+            raw in 50f..300f -> raw / 10f
+            else -> null
+        }
+    }
+
+    fun oilLowPressure(): Int? = number(OIL_LOW_PRESSURE_ID)?.toInt()?.takeIf { it in 0..1 }
+
+    fun coolantRemainKm(): Int? = number(COOLANT_REMAIN_KM_ID)?.toInt()?.takeIf { it in 0..40000 }
+
+    fun wpcStatus(): Int? = number(WPC_STATUS_ID)?.toInt()?.takeIf { it in 0..10 }
+
+    fun wpcEnabled(): Boolean? = number(WPC_ON_ID)?.toInt()?.takeIf { it in 0..1 }?.let { it == 1 }
+
+    private fun readNetaDriveMode(): Int? = when (number(DRIVE_MODE_ID)?.toInt()) {
+        1 -> DriveMode.SELECTION_ECO
+        2 -> DriveMode.SELECTION_SPORT
+        3 -> DriveMode.SELECTION_COMFORT
+        else -> null
+    }
+
+    private fun writeNetaDriveMode(target: Int): Boolean {
+        val raw = when (target) {
+            DriveMode.SELECTION_ECO -> 1
+            DriveMode.SELECTION_SPORT -> 2
+            DriveMode.SELECTION_COMFORT -> 3
+            else -> return false
+        }
+        return writeRaw(DRIVE_MODE_ID, 0, raw)
+    }
+
+    override fun readFunction(func: Int): Int? =
+        if (func == DriveMode.FUNCTION_DRIVE_MODE_SELECT) readNetaDriveMode()
+        else readValue(func, 0)
+
+    override fun writeFunction(func: Int, value: Int): Boolean =
+        if (func == DriveMode.FUNCTION_DRIVE_MODE_SELECT) writeNetaDriveMode(value)
+        else setHvac(func, 0, value)
+
+    override fun writeSelectFunction(func: Int, value: Int): Boolean =
+        if (func == DriveMode.FUNCTION_DRIVE_MODE_SELECT) writeNetaDriveMode(value)
+        else writeFunction(func, value)
+
+    override fun supportedFunctionValues(func: Int): IntArray? =
+        if (func == DriveMode.FUNCTION_DRIVE_MODE_SELECT) {
+            intArrayOf(
+                DriveMode.SELECTION_ECO,
+                DriveMode.SELECTION_COMFORT,
+                DriveMode.SELECTION_SPORT,
+            )
+        } else null
+
     override fun tirePressures(): FloatArray? {
         val raw = floatArray(TIRE_PRESSURE_ID) ?: return null
         if (raw.size < 4) return null
@@ -280,6 +344,7 @@ internal class NetaLGateway(private val context: Context) : VehicleGateway {
         readValue(f,H.ZONE_DRIVER)?.let { f to it }
     }.toMap()
     override fun readValue(func: Int, zone: Int): Int? {
+        if (func == DriveMode.FUNCTION_DRIVE_MODE_SELECT) return readNetaDriveMode()
         val f = key(func)
         val n = number(properties[f] ?: return null,area(f,zone)) ?: return null
         val raw = n.toInt()
@@ -297,6 +362,7 @@ internal class NetaLGateway(private val context: Context) : VehicleGateway {
         return write(H.TEMP,zone,celsius)
     }
     override fun setHvac(func: Int, zone: Int, value: Int): Boolean {
+        if (func == DriveMode.FUNCTION_DRIVE_MODE_SELECT) return writeNetaDriveMode(value)
         val f = key(func)
         val raw = when(f) {
             H.TEMP -> return setTemp(zone,HvacCodec.tempFromRaw(value))

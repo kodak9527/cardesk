@@ -109,14 +109,17 @@ class VehiclePage(context: Context, private val pal: Palette) : FrameLayout(cont
     /** 「实时车速」读数（单位 km/h）。 */
     private val speedValue: TextView
 
+    /** 哪吒 L 车型：车辆页按 HZ 属性裁剪不可用的传感器项。 */
+    private val isNeta = context.packageName == "com.cardesk.netal"
+
     /** 「电瓶电压」读数（单位 V）。 */
     private val batteryVoltageValue: TextView
 
-    /** 「车内 PM2.5」读数（单位 µg/m³）。 */
-    private val pm25Value: TextView
+    /** 「车内 PM2.5」读数（单位 µg/m³）；哪吒 L 不显示。 */
+    private var pm25Value: TextView? = null
 
-    /** 「车内 AQI」读数。 */
-    private val aqiValue: TextView
+    /** 「车内 AQI」读数；哪吒 L 不显示。 */
+    private var aqiValue: TextView? = null
 
     /**
      * 「海拔」读数。
@@ -126,13 +129,19 @@ class VehiclePage(context: Context, private val pal: Palette) : FrameLayout(cont
      */
     private val altitudeValue: TextView
 
-    /** 右下「传感器监测」胶囊：电源 / 蓄电池 / 机油 / 制动液 / 冷却液 / 油量告警。 */
-    private val sensorIgnitionPill: TextView
-    private val sensorBatteryPill: TextView
-    private val sensorOilPill: TextView
-    private val sensorBrakeFluidPill: TextView
-    private val sensorCoolantPill: TextView
-    private val sensorFuelWarnPill: TextView
+    /** 右下「传感器监测」胶囊（非哪吒车型）：电源 / 蓄电池 / 机油 / 制动液 / 冷却液 / 油量告警。 */
+    private var sensorIgnitionPill: TextView? = null
+    private var sensorBatteryPill: TextView? = null
+    private var sensorOilPill: TextView? = null
+    private var sensorBrakeFluidPill: TextView? = null
+    private var sensorCoolantPill: TextView? = null
+    private var sensorFuelWarnPill: TextView? = null
+
+    /** 哪吒 L 实际可用的 HZ 传感器：电源 / 12V 电瓶 / 机油压力 / 冷却液保养。 */
+    private var netaPowerPill: TextView? = null
+    private var netaBatteryPill: TextView? = null
+    private var netaOilPressurePill: TextView? = null
+    private var netaCoolantPill: TextView? = null
     private val tireValues = arrayOfNulls<TextView>(4)
     private val carView: TopCarView
     private val doorLabels = ArrayList<TextView>()
@@ -288,15 +297,19 @@ class VehiclePage(context: Context, private val pal: Palette) : FrameLayout(cont
             }
         }
 
-        fuelValue = addMetricRow(0, if (context.packageName == "com.cardesk.netal") "电量 / 油量" else "油量", 24f, 19f)
+        fuelValue = addMetricRow(0, if (isNeta) "电量 / 油量" else "油量", 24f, 19f)
         odometerValue = addMetricRow(1, "总里程", 21f, 18f)
-        avgFuelValue = addMetricRow(2, if (context.packageName == "com.cardesk.netal") "纯电续航" else "平均油耗", 21f, 18f)
-        maintenanceValue = addMetricRow(3, if (context.packageName == "com.cardesk.netal") "燃油续航" else "保养里程", 20f, 18f)
+        avgFuelValue = addMetricRow(2, if (isNeta) "纯电续航" else "平均油耗", 21f, 18f)
+        maintenanceValue = addMetricRow(3, if (isNeta) "燃油续航" else "保养里程", 20f, 18f)
         speedValue = addMetricRow(4, "实时车速", 20f, 18f)
         batteryVoltageValue = addMetricRow(5, "电瓶电压", 22f, 18f)
-        pm25Value = addMetricRow(6, "车内 PM2.5", 20f, 18f)
-        aqiValue = addMetricRow(7, "车内 AQI", 20f, 18f)
-        altitudeValue = addMetricRow(8, "海拔", 20f, 18f).apply { minWidth = 110 }
+        if (!isNeta) {
+            pm25Value = addMetricRow(6, "车内 PM2.5", 20f, 18f)
+            aqiValue = addMetricRow(7, "车内 AQI", 20f, 18f)
+            altitudeValue = addMetricRow(8, "海拔", 20f, 18f).apply { minWidth = 110 }
+        } else {
+            altitudeValue = addMetricRow(6, "海拔", 20f, 18f).apply { minWidth = 110 }
+        }
 
         /* ---------- 中列：车况与胎压（画板 552,71 / 782×786） ---------- */
         val model = card()
@@ -460,12 +473,19 @@ class VehiclePage(context: Context, private val pal: Palette) : FrameLayout(cont
             sensorList.addView(rowView, Ui.linear(-1, 53))
             return pill
         }
-        sensorIgnitionPill = addSensorRow("电源状态", false)
-        sensorBatteryPill = addSensorRow("蓄电池电量", true)
-        sensorOilPill = addSensorRow("机油液位", true)
-        sensorBrakeFluidPill = addSensorRow("制动液位", true)
-        sensorCoolantPill = addSensorRow("冷却液", true)
-        sensorFuelWarnPill = addSensorRow("油量告警", true)
+        if (isNeta) {
+            netaPowerPill = addSensorRow("电源状态", false)
+            netaBatteryPill = addSensorRow("12V 电瓶", true)
+            netaOilPressurePill = addSensorRow("机油压力", true)
+            netaCoolantPill = addSensorRow("冷却液保养", true)
+        } else {
+            sensorIgnitionPill = addSensorRow("电源状态", false)
+            sensorBatteryPill = addSensorRow("蓄电池电量", true)
+            sensorOilPill = addSensorRow("机油液位", true)
+            sensorBrakeFluidPill = addSensorRow("制动液位", true)
+            sensorCoolantPill = addSensorRow("冷却液", true)
+            sensorFuelWarnPill = addSensorRow("油量告警", true)
+        }
     }
 
     /**
@@ -582,70 +602,92 @@ class VehiclePage(context: Context, private val pal: Palette) : FrameLayout(cont
                 String.format(java.util.Locale.US, "%.1f V", it)
             } ?: "--",
         )
-        setTextIfChanged(pm25Value, info.pm25Indoor?.takeIf { it >= 0 }?.let { "$it µg/m³" } ?: "--")
-        setTextIfChanged(aqiValue, info.aqiIndoor?.takeIf { it >= 0 }?.let { "$it" } ?: "--")
+        if (!isNeta) {
+            pm25Value?.let {
+                setTextIfChanged(it, info.pm25Indoor?.takeIf { v -> v >= 0 }?.let { v -> "$v µg/m³" } ?: "--")
+            }
+            aqiValue?.let {
+                setTextIfChanged(it, info.aqiIndoor?.takeIf { v -> v >= 0 }?.let { v -> "$v" } ?: "--")
+            }
+        }
 
         // 右下「传感器监测」胶囊刷新
-        bindSensorPill(
-            sensorIgnitionPill,
-            AdaptapiSensors.ignitionLabel(info.ignitionState),
-            when (info.ignitionState) {
-                AdaptapiSensors.IGNITION_DRIVING, AdaptapiSensors.IGNITION_ACTIVE -> pal.accent
-                AdaptapiSensors.IGNITION_CONVENIENCE -> pal.ok
-                AdaptapiSensors.IGNITION_INACTIVE, AdaptapiSensors.IGNITION_ABANDON -> pal.textDim
-                else -> pal.textFaint
-            },
-        )
-        bindSensorPill(
-            sensorBatteryPill,
-            when (info.batteryEnergyLevel) {
-                BatteryVoltageProbe.ENERGY_LEVEL_HIGH -> "正常"
-                BatteryVoltageProbe.ENERGY_LEVEL_LOW -> "电量偏低"
-                else -> "--"
-            },
-            when (info.batteryEnergyLevel) {
-                BatteryVoltageProbe.ENERGY_LEVEL_HIGH -> pal.ok
-                BatteryVoltageProbe.ENERGY_LEVEL_LOW -> pal.warn
-                else -> pal.textFaint
-            },
-        )
-        bindSensorPill(
-            sensorOilPill,
-            AdaptapiSensors.oilLevelLabel(info.oilLevelEvent),
-            when (info.oilLevelEvent) {
-                AdaptapiSensors.OIL_LEVEL_OK -> pal.ok
-                AdaptapiSensors.OIL_LEVEL_LOW1, AdaptapiSensors.OIL_LEVEL_HIGH -> pal.warn
-                AdaptapiSensors.OIL_LEVEL_LOW2 -> pal.danger
-                else -> pal.textFaint
-            },
-        )
-        bindSensorPill(
-            sensorBrakeFluidPill,
-            AdaptapiSensors.brakeFluidLabel(info.brakeFluidEvent),
-            when (info.brakeFluidEvent) {
-                AdaptapiSensors.BRAKE_FLUID_OK -> pal.ok
-                AdaptapiSensors.BRAKE_FLUID_LOW -> pal.danger
-                else -> pal.textFaint
-            },
-        )
-        bindSensorPill(
-            sensorCoolantPill,
-            AdaptapiSensors.coolantWarnLabel(info.coolantWarnEvent),
-            when (info.coolantWarnEvent) {
-                AdaptapiSensors.WARN_NORMAL -> pal.ok
-                AdaptapiSensors.WARN_ACTIVE -> pal.danger
-                else -> pal.textFaint
-            },
-        )
-        bindSensorPill(
-            sensorFuelWarnPill,
-            AdaptapiSensors.fuelLowWarnLabel(info.fuelLowWarnEvent),
-            when (info.fuelLowWarnEvent) {
-                AdaptapiSensors.WARN_NORMAL -> pal.ok
-                AdaptapiSensors.WARN_ACTIVE -> pal.warn
-                else -> pal.textFaint
-            },
-        )
+        if (isNeta) {
+            bindNetaSensors(info)
+        } else {
+            sensorIgnitionPill?.let { pill ->
+                bindSensorPill(
+                    pill,
+                    AdaptapiSensors.ignitionLabel(info.ignitionState),
+                    when (info.ignitionState) {
+                        AdaptapiSensors.IGNITION_DRIVING, AdaptapiSensors.IGNITION_ACTIVE -> pal.accent
+                        AdaptapiSensors.IGNITION_CONVENIENCE -> pal.ok
+                        AdaptapiSensors.IGNITION_INACTIVE, AdaptapiSensors.IGNITION_ABANDON -> pal.textDim
+                        else -> pal.textFaint
+                    },
+                )
+            }
+            sensorBatteryPill?.let { pill ->
+                bindSensorPill(
+                    pill,
+                    when (info.batteryEnergyLevel) {
+                        BatteryVoltageProbe.ENERGY_LEVEL_HIGH -> "正常"
+                        BatteryVoltageProbe.ENERGY_LEVEL_LOW -> "电量偏低"
+                        else -> "--"
+                    },
+                    when (info.batteryEnergyLevel) {
+                        BatteryVoltageProbe.ENERGY_LEVEL_HIGH -> pal.ok
+                        BatteryVoltageProbe.ENERGY_LEVEL_LOW -> pal.warn
+                        else -> pal.textFaint
+                    },
+                )
+            }
+            sensorOilPill?.let { pill ->
+                bindSensorPill(
+                    pill,
+                    AdaptapiSensors.oilLevelLabel(info.oilLevelEvent),
+                    when (info.oilLevelEvent) {
+                        AdaptapiSensors.OIL_LEVEL_OK -> pal.ok
+                        AdaptapiSensors.OIL_LEVEL_LOW1, AdaptapiSensors.OIL_LEVEL_HIGH -> pal.warn
+                        AdaptapiSensors.OIL_LEVEL_LOW2 -> pal.danger
+                        else -> pal.textFaint
+                    },
+                )
+            }
+            sensorBrakeFluidPill?.let { pill ->
+                bindSensorPill(
+                    pill,
+                    AdaptapiSensors.brakeFluidLabel(info.brakeFluidEvent),
+                    when (info.brakeFluidEvent) {
+                        AdaptapiSensors.BRAKE_FLUID_OK -> pal.ok
+                        AdaptapiSensors.BRAKE_FLUID_LOW -> pal.danger
+                        else -> pal.textFaint
+                    },
+                )
+            }
+            sensorCoolantPill?.let { pill ->
+                bindSensorPill(
+                    pill,
+                    AdaptapiSensors.coolantWarnLabel(info.coolantWarnEvent),
+                    when (info.coolantWarnEvent) {
+                        AdaptapiSensors.WARN_NORMAL -> pal.ok
+                        AdaptapiSensors.WARN_ACTIVE -> pal.danger
+                        else -> pal.textFaint
+                    },
+                )
+            }
+            sensorFuelWarnPill?.let { pill ->
+                bindSensorPill(
+                    pill,
+                    AdaptapiSensors.fuelLowWarnLabel(info.fuelLowWarnEvent),
+                    when (info.fuelLowWarnEvent) {
+                        AdaptapiSensors.WARN_NORMAL -> pal.ok
+                        AdaptapiSensors.WARN_ACTIVE -> pal.warn
+                        else -> pal.textFaint
+                    },
+                )
+            }
+        }
         for (i in tireValues.indices) {
             val t = info.tires.getOrNull(i) ?: Float.NaN
             // 第三十七轮：单位是 kPa（真车 TPMS 报 240/227/237/235），按整数显示。
@@ -742,6 +784,66 @@ class VehiclePage(context: Context, private val pal: Palette) : FrameLayout(cont
         pill.text = label
         pill.setTextColor(color)
         pill.background = Ui.round(tint(color, 0x1E), Shape.PILL)
+    }
+
+    private fun bindNetaSensors(info: VehicleInfo) {
+        netaPowerPill?.let { pill ->
+            val label = when (info.netaPowerMode) {
+                0 -> "已下电"
+                1 -> "ACC 供电"
+                2 -> "已上电"
+                3 -> "启动中"
+                else -> "--"
+            }
+            val color = when (info.netaPowerMode) {
+                2, 3 -> pal.accent
+                1 -> pal.ok
+                0 -> pal.textDim
+                else -> pal.textFaint
+            }
+            bindSensorPill(pill, label, color)
+        }
+        netaBatteryPill?.let { pill ->
+            val label = when (info.batteryEnergyLevel) {
+                BatteryVoltageProbe.ENERGY_LEVEL_HIGH -> "正常"
+                BatteryVoltageProbe.ENERGY_LEVEL_LOW -> "电量偏低"
+                else -> "--"
+            }
+            val color = when (info.batteryEnergyLevel) {
+                BatteryVoltageProbe.ENERGY_LEVEL_HIGH -> pal.ok
+                BatteryVoltageProbe.ENERGY_LEVEL_LOW -> pal.warn
+                else -> pal.textFaint
+            }
+            bindSensorPill(pill, label, color)
+        }
+        netaOilPressurePill?.let { pill ->
+            val label = when (info.netaOilLowPressure) {
+                0 -> "正常"
+                1 -> "压力低"
+                else -> "--"
+            }
+            val color = when (info.netaOilLowPressure) {
+                0 -> pal.ok
+                1 -> pal.danger
+                else -> pal.textFaint
+            }
+            bindSensorPill(pill, label, color)
+        }
+        netaCoolantPill?.let { pill ->
+            val km = info.netaCoolantRemainKm
+            val label = when {
+                km == null -> "--"
+                km <= 0 -> "已到保养周期"
+                km >= 40000 -> "周期上限"
+                else -> String.format(java.util.Locale.US, "%,d km", km)
+            }
+            val color = when {
+                km == null -> pal.textFaint
+                km <= 0 -> pal.warn
+                else -> pal.ok
+            }
+            bindSensorPill(pill, label, color)
+        }
     }
 
     private fun setValue(view: TextView, text: String) {

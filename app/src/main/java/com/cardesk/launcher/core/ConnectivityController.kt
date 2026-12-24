@@ -52,6 +52,9 @@ object ConnectivityController {
     private val requestedProfiles = HashSet<Int>()
     private val proxyWaiters = HashMap<Int, MutableList<ProxyWaiter>>()
 
+    @Volatile private var btAddrCache: Set<String> = emptySet()
+    @Volatile private var btAddrCacheAt = 0L
+
     private val proxyListener = object : BluetoothProfile.ServiceListener {
         override fun onServiceConnected(profile: Int, proxy: BluetoothProfile?) {
             if (proxy != null) proxies[profile] = proxy
@@ -152,21 +155,75 @@ object ConnectivityController {
         }.sortedWith(compareByDescending<BtDevice> { it.connected }.thenBy { it.name })
     }
 
+    private fun profileId(name: String): Int? = runCatching {
+        BluetoothProfile::class.java.getField(name).getInt(null)
+    }.getOrNull()
+
     @SuppressLint("MissingPermission")
     fun connectedBluetoothAddresses(context: Context): Set<String> {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (btAddrCacheAt > 0L && now - btAddrCacheAt < 1200L) return btAddrCache
         val app = context.applicationContext ?: context
         val manager = runCatching {
             app.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
-        }.getOrNull() ?: return emptySet()
+        }.getOrNull()
         val out = HashSet<String>()
-        for (profile in listOf(
-            BluetoothProfile.A2DP,
-            BluetoothProfile.HEADSET,
-            BluetoothProfile.GATT,
-            BluetoothProfile.GATT_SERVER,
-        )) {
-            runCatching {
-                manager.getConnectedDevices(profile).forEach { out.add(it.address) }
+        if (manager != null) {
+            for (name in listOf(
+                "A2DP_SINK",
+                "HEADSET_CLIENT",
+                "A2DP",
+                "HEADSET",
+                "AVRCP_CONTROLLER",
+                "PBAP_CLIENT",
+            )) {
+                val profile = profileId(name) ?: continue
+                runCatching {
+                    manager.getConnectedDevices(profile).forEach { out.add(it.address.uppercase()) }
+                }
+            }
+        }
+        if (out.isEmpty()) out.addAll(connectedBluetoothAddressesFromDump())
+        if (out.isEmpty()) {
+            val bonded = runCatching { bluetoothAdapter(app)?.bondedDevices }.getOrNull().orEmpty()
+            if (bonded.size == 1 && anyBluetoothProfileConnected(context)) {
+                out.add(bonded.first().address.uppercase())
+            }
+        }
+        btAddrCache = out
+        btAddrCacheAt = now
+        return out
+    }
+
+    private fun anyBluetoothProfileConnected(context: Context): Boolean {
+        val adapter = bluetoothAdapter(context) ?: return false
+        for (name in listOf("A2DP_SINK", "HEADSET_CLIENT", "A2DP", "HEADSET", "AVRCP_CONTROLLER")) {
+            val id = profileId(name) ?: continue
+            val state = runCatching { adapter.getProfileConnectionState(id) }.getOrDefault(-1)
+            if (state == BluetoothProfile.STATE_CONNECTED) return true
+        }
+        return false
+    }
+
+    private fun connectedBluetoothAddressesFromDump(): Set<String> {
+        val out = HashSet<String>()
+        runCatching {
+            val proc = ProcessBuilder("/system/bin/dumpsys", "bluetooth_manager")
+                .redirectErrorStream(true)
+                .start()
+            try {
+                val mac = Regex("(?i)([0-9a-f]{2}(?::[0-9a-f]{2}){5})")
+                proc.inputStream.bufferedReader().useLines { lines ->
+                    lines.forEach { line ->
+                        if (line.contains("state=Connected", ignoreCase = true)) {
+                            mac.find(line)?.let { m ->
+                                out.add(m.groupValues[1].uppercase())
+                            }
+                        }
+                    }
+                }
+            } finally {
+                proc.destroy()
             }
         }
         return out
@@ -230,10 +287,17 @@ object ConnectivityController {
         }
         Logx.i(LogTags.SYS, "蓝牙设备操作", "address" to address, "connect" to connect)
         main.post {
-            val profiles = listOf(BluetoothProfile.A2DP, BluetoothProfile.HEADSET)
+            // 车机通常作为 A2DP Sink / Headset Client 接收手机音频；只请求 source 档位会绑定失败。
+            val profiles = listOf("A2DP_SINK", "HEADSET_CLIENT", "A2DP", "HEADSET")
+                .mapNotNull { profileId(it) }
+                .distinct()
             var remaining = profiles.size
             var accepted = false
             var lastError: String? = null
+            if (remaining == 0) {
+                onResult(ControlResult(false, "操作失败：未找到可用的蓝牙连接服务"))
+                return@post
+            }
             profiles.forEach { profile ->
                 withProfileProxy(app, profile) { proxy ->
                     if (proxy != null) {
@@ -243,19 +307,28 @@ object ConnectivityController {
                                 BluetoothDevice::class.java,
                             )
                             (m.invoke(proxy, device) as? Boolean) ?: false
-                        }.onFailure { lastError = it.javaClass.simpleName + ":" + it.message }.getOrDefault(false)
+                        }.onFailure {
+                            lastError = it.javaClass.simpleName + ":" + it.message
+                            Logx.w(LogTags.SYS, "蓝牙档位调用失败", "profile" to profile, "error" to lastError)
+                        }.getOrDefault(false)
                         if (ok) accepted = true
+                    } else {
+                        Logx.d(LogTags.SYS, "蓝牙档位代理不可用", "profile" to profile)
                     }
                     remaining -= 1
                     if (remaining == 0) {
                         if (!accepted) {
+                            val methodName = if (connect) "connect" else "disconnect"
                             val fallback = runCatching {
-                                val m = device.javaClass.getMethod(if (connect) "connect" else "disconnect")
+                                val m = device.javaClass.methods.firstOrNull {
+                                    it.name == methodName && it.parameterCount == 0
+                                } ?: return@runCatching false
                                 (m.invoke(device) as? Boolean) ?: false
                             }.onFailure { lastError = lastError ?: (it.javaClass.simpleName + ":" + it.message) }
                                 .getOrDefault(false)
                             if (fallback) accepted = true
                         }
+                        if (accepted) btAddrCacheAt = 0L
                         onResult(
                             if (accepted) {
                                 ControlResult(true, if (connect) "已发起蓝牙连接" else "已发起蓝牙断开")

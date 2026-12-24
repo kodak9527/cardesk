@@ -82,6 +82,8 @@ class NetworkControlDialog(
             when (intent?.action) {
                 BluetoothAdapter.ACTION_STATE_CHANGED,
                 BluetoothDevice.ACTION_BOND_STATE_CHANGED,
+                BluetoothDevice.ACTION_ACL_CONNECTED,
+                BluetoothDevice.ACTION_ACL_DISCONNECTED,
                 BluetoothAdapter.ACTION_DISCOVERY_FINISHED,
                 WifiManager.WIFI_STATE_CHANGED_ACTION,
                 WifiManager.SCAN_RESULTS_AVAILABLE_ACTION -> refreshNow()
@@ -118,6 +120,8 @@ class NetworkControlDialog(
                 addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
                 addAction(BluetoothDevice.ACTION_FOUND)
                 addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+                addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+                addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
                 addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED)
                 addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
                 addAction(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION)

@@ -7,7 +7,7 @@ Windows 工程根目录执行以下命令。需要 JDK 17、Android SDK 35、Bui
     powershell -ExecutionPolicy Bypass -File tools/build_netal.ps1
     powershell -ExecutionPolicy Bypass -File tools/netal-test/run.ps1
 
-安装 app/build/netalFull/CarDesk-NetaL-Desktop-1.8.6.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
+安装 app/build/netalFull/CarDesk-NetaL-Desktop-1.8.8.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
 
 ## 1.8.0 参考 uni-launcher-neta 的特权能力适配
 
@@ -163,6 +163,23 @@ adb -s 10.0.0.2:15555 reboot
 - WiFi 页：开关 WiFi（`OVERRIDE_WIFI_CONFIG/NETWORK_SETTINGS`）、扫描附近网络、已保存网络直接连接/断开、未保存加密网络在弹窗内输入密码后默认 WPA/WPA2 连接，页面底部含个人热点开关；
 - 新增 `ConnectivityController` 统一封装蓝牙 / WiFi 系统服务调用；`privapp-permissions-com.cardesk.netal.xml` 同步补充 `BLUETOOTH_PRIVILEGED`、`NETWORK_SETTINGS`、`OVERRIDE_WIFI_CONFIG`，AndroidManifest 补充 `BLUETOOTH_ADMIN` 等权限；
 - 版本：`1.8.5-netaL`（versionCode `5018`）。车机离线，实车开关与连接效果待上线后复核。
+
+## 1.8.8 状态栏新增无线充电标识
+
+- 读取 `HZ_WPC_STATUS`（`557846272` / `0x21400f00`）与 `HZ_WPC_ON`（`557846273`）：
+  - `2` 充电中 → 高亮无线充电图标（闪电）；
+  - `10` 充满提醒 → 高亮无线充电图标（对勾）；
+  - 其他/待机 → 弱色无线充电图标（未无线充电）。
+- 标识放在状态栏电池百分比/电池图标左侧；仅哪吒 L 显示。
+- 版本：`1.8.8-netaL`（versionCode `5021`）。
+
+## 1.8.7 实车修复：返回键、驾驶模式、车辆页传感器与蓝牙连接
+
+- **Dock 返回键**：优先通过 `NetaDockAccessibilityService.performGlobalAction(GLOBAL_ACTION_BACK)` 执行系统返回，不再依赖平台签名权限 `INJECT_EVENTS`；无障碍不可用时才回退原来的按键注入。
+- **驾驶模式**：`NetaLGateway` 直接读写 `HZ_DRIVE_MODE_SET`（`557844010` / `0x2140062a`，1=节能 2=运动 3=舒适），映射到 `DriveMode` 的 ECO/SPORT/COMFORT 枚举；支持列表返回经济/舒适/运动三项，状态栏胶囊和切换面板可用。
+- **车辆页**：哪吒 L 左列去掉无数据来源的「车内 PM2.5」「车内 AQI」；电瓶电压改读 `HZ_LBATT_VOLTAGE`（`559943573`）。右下「传感器监测」改为实际存在的 HZ 数据：电源状态 `HZ_POWER_MODE`（`557844094`）、12V 电瓶状态（由小电瓶电压判断）、机油压力 `HZ_PWRSYS_ENGINE_OIL_LOW_PRESSURE`（`557843972`）、冷却液保养 `HZ_COOLANT_REMAIN_KM`（`557844148`）；去掉制动液位/冷却液液位等无对应信号的项。
+- **蓝牙**：车机实际作为 A2DP Sink / Headset Client 连接手机，连接状态检测与连接操作补上 `A2DP_SINK`、`HEADSET_CLIENT` 等档位，并支持从 `dumpsys bluetooth_manager` 解析已连接地址兜底；修复点击已配对设备时报 `NoSuchMethodException: BluetoothDevice.connect` 的问题。
+- 版本：`1.8.7-netaL`（versionCode `5020`）。
 
 ## 1.8.6 全局强制全屏、智驾/路线卡片与快捷车控扩展
 

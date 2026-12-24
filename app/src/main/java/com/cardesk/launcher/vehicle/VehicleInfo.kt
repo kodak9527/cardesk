@@ -127,6 +127,16 @@ data class VehicleInfo(
     val netaTrunkOpen: Boolean? = null,
     /** 哪吒 L 油箱盖是否闭锁。 */
     val netaOilCapLocked: Boolean? = null,
+    /** 哪吒 L 电源模式（HZ_POWER_MODE：0=OFF 1=ACC 2=ON 3=CRANK）。 */
+    val netaPowerMode: Int? = null,
+    /** 哪吒 L 发动机机油低压告警（HZ_PWRSYS_ENGINE_OIL_LOW_PRESSURE：0=正常 1=压力低）。 */
+    val netaOilLowPressure: Int? = null,
+    /** 哪吒 L 冷却液剩余保养里程（HZ_COOLANT_REMAIN_KM）。 */
+    val netaCoolantRemainKm: Int? = null,
+    /** 哪吒 L 无线充电状态（HZ_WPC_STATUS：1=待机 2=充电中 10=充满）。 */
+    val netaWpcStatus: Int? = null,
+    /** 哪吒 L 无线充电开关（HZ_WPC_ON）。 */
+    val netaWpcEnabled: Boolean? = null,
 )
 
 /**
@@ -150,6 +160,11 @@ private object SignalTrace {
     var windows: BooleanArray? = null
     var avgFuel: Double? = null
     var tripFuel: Double? = null
+    var netaLbatt: Float? = null
+    var netaPower: Int? = null
+    var netaOilLow: Int? = null
+    var netaCoolantKm: Int? = null
+    var netaWpcStatus: Int? = null
 }
 
 /** 当前网关能给出的车辆概览；真车通道暂时只提供温度/续航这类基础项。 */
@@ -258,6 +273,10 @@ fun currentVehicleInfo(): VehicleInfo {
             val odoSensor = AdaptapiSensors.odometerKm().takeIf { it > 0 }
             val odoProperty = CarBodySignals.readOdometerKm()
             val neta = gw as? NetaLGateway
+            val netaLbatt = neta?.lbattVoltage()
+            val netaLbattLevel = netaLbatt?.let {
+                if (it >= 12.3f) BatteryVoltageProbe.ENERGY_LEVEL_HIGH else BatteryVoltageProbe.ENERGY_LEVEL_LOW
+            }
             val odometer = neta?.odometer() ?: odoSensor ?: odoProperty ?: -1
             VehicleInfo(
                 netaEnergy = neta?.energy(),
@@ -265,6 +284,11 @@ fun currentVehicleInfo(): VehicleInfo {
                 netaMirrorFolded = neta?.mirrorFolded(),
                 netaTrunkOpen = neta?.trunkOpen(),
                 netaOilCapLocked = neta?.oilCapLocked(),
+                netaPowerMode = neta?.powerMode(),
+                netaOilLowPressure = neta?.oilLowPressure(),
+                netaCoolantRemainKm = neta?.coolantRemainKm(),
+                netaWpcStatus = neta?.wpcStatus(),
+                netaWpcEnabled = neta?.wpcEnabled(),
                 rangeKm = if (neta != null) neta.rangeKm() ?: -1 else range,
                 odometerKm = odometer,
                 gear = if (neta != null) neta.gear()?.toString() ?: "—" else "P",
@@ -291,10 +315,10 @@ fun currentVehicleInfo(): VehicleInfo {
                 // 第七十五轮修正：之前直接退 `tripFuelConsumption`（单位是 L），
                 // 会把「本行程烧了 12.3 升」显示成「12.3 L/100km」，差 100 倍。
                 avgFuelConsumption = trip.avgFuelConsumption ?: trip.avgFuelConsumptionFromTrip,
-                batteryVoltage = BatteryVoltageProbe.readVoltage(ctx, signalsReady),
-                batteryEnergyLevel = BatteryVoltageProbe.readEnergyLevel(),
-                aqiIndoor = AdaptapiSensors.aqiIndoor().takeIf { it >= 0 },
-                pm25Indoor = neta?.pm25() ?: AdaptapiSensors.pm25Indoor().takeIf { it >= 0 },
+                batteryVoltage = netaLbatt ?: BatteryVoltageProbe.readVoltage(ctx, signalsReady),
+                batteryEnergyLevel = netaLbattLevel ?: BatteryVoltageProbe.readEnergyLevel(),
+                aqiIndoor = if (neta != null) null else AdaptapiSensors.aqiIndoor().takeIf { it >= 0 },
+                pm25Indoor = if (neta != null) null else AdaptapiSensors.pm25Indoor().takeIf { it >= 0 },
                 maintenanceKm = neta?.maintenanceKm() ?: AdaptapiSensors.maintenanceKm().takeIf { it > 0 },
                 ignitionState = AdaptapiSensors.ignitionEvent().takeIf { it > 0 },
                 oilLevelEvent = AdaptapiSensors.oilLevelEvent().takeIf { it > 0 },
@@ -443,6 +467,27 @@ private fun logSignalChanges(info: VehicleInfo, driveModeRaw: Int?) {
             "to" to info.tripFuelConsumption,
         )
         trace.tripFuel = info.tripFuelConsumption
+    }
+
+    if (trace.netaLbatt != info.batteryVoltage) {
+        Logx.i(LogTags.SIGNAL, "小电瓶电压变化", "from" to trace.netaLbatt, "to" to info.batteryVoltage)
+        trace.netaLbatt = info.batteryVoltage
+    }
+    if (trace.netaPower != info.netaPowerMode) {
+        Logx.i(LogTags.SIGNAL, "电源模式变化", "from" to trace.netaPower, "to" to info.netaPowerMode)
+        trace.netaPower = info.netaPowerMode
+    }
+    if (trace.netaOilLow != info.netaOilLowPressure) {
+        Logx.i(LogTags.SIGNAL, "机油压力状态变化", "from" to trace.netaOilLow, "to" to info.netaOilLowPressure)
+        trace.netaOilLow = info.netaOilLowPressure
+    }
+    if (trace.netaCoolantKm != info.netaCoolantRemainKm) {
+        Logx.i(LogTags.SIGNAL, "冷却液保养里程变化", "from" to trace.netaCoolantKm, "to" to info.netaCoolantRemainKm)
+        trace.netaCoolantKm = info.netaCoolantRemainKm
+    }
+    if (trace.netaWpcStatus != info.netaWpcStatus) {
+        Logx.i(LogTags.SIGNAL, "无线充电状态变化", "from" to trace.netaWpcStatus, "to" to info.netaWpcStatus)
+        trace.netaWpcStatus = info.netaWpcStatus
     }
 }
 

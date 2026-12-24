@@ -1417,6 +1417,11 @@ class GlobalDockService : Service() {
      */
     private fun sendSystemBack() {
         Logx.event(LogTags.DOCK, "全局 Dock 返回键：系统返回")
+        if (NetaDockAccessibilityService.performBack()) {
+            Logx.event(LogTags.DOCK, "全局 Dock 返回键：无障碍返回成功")
+            return
+        }
+        Logx.w(LogTags.DOCK, "全局 Dock 返回键：无障碍不可用，回退按键注入")
         val worker = Thread {
             val result = runCatching { Instrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK) }
             if (result.isFailure) {

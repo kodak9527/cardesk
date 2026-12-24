@@ -1028,9 +1028,11 @@ class SystemStatusSampler(private val context: Context) {
             "A2DP_SOLE_SOURCE",
             "A2DP",
             "HEADSET",
+            "HEADSET_CLIENT",
             "HSP",
             "AVRCP",
             "AVRCP_CONTROLLER",
+            "PBAP_CLIENT",
         )
     }
 }

@@ -32,6 +32,7 @@ class NetaDockAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        instance = this
         val mainToken = readOverlayToken(getSystemService(WINDOW_SERVICE))
         if (mainToken != null) putOverlayToken(Display.DEFAULT_DISPLAY, mainToken)
 
@@ -61,9 +62,15 @@ class NetaDockAccessibilityService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
+        if (instance === this) instance = null
         overlayTokens.clear()
         GlobalDockService.onAccessibilityTokenChanged()
         super.onDestroy()
+    }
+
+    override fun onUnbind(intent: android.content.Intent?): Boolean {
+        if (instance === this) instance = null
+        return super.onUnbind(intent)
     }
 
     private fun readOverlayToken(windowManager: Any?): IBinder? = runCatching {
@@ -77,6 +84,15 @@ class NetaDockAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val TAG = "CarDesk/Dock"
+
+        @Volatile
+        private var instance: NetaDockAccessibilityService? = null
+
+        /** 通过无障碍服务执行系统返回；比 INJECT_EVENTS 更可靠，且能跨到任意前台应用。 */
+        fun performBack(): Boolean {
+            val svc = instance ?: return false
+            return runCatching { svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) }.getOrDefault(false)
+        }
 
         private val overlayTokens = ConcurrentHashMap<Int, IBinder>()
 

@@ -7182,6 +7182,12 @@ fun toggleCam360() {
         statusBar.fuelPercent = info.fuelPercent ?: ShellStatusBar.FUEL_UNKNOWN_VALUE
         statusBar.batteryVisible = info.netaEnergy != null || isNetaVehicle()
         statusBar.batteryPercent = info.netaEnergy?.batteryPct ?: ShellStatusBar.BATTERY_UNKNOWN_VALUE
+        statusBar.wirelessChargingVisible = isNetaVehicle()
+        statusBar.wirelessChargingState = when (info.netaWpcStatus) {
+            2 -> ShellStatusBar.WIRELESS_CHARGING_ACTIVE
+            10 -> ShellStatusBar.WIRELESS_CHARGING_FULL
+            else -> ShellStatusBar.WIRELESS_CHARGING_NONE
+        }
         if (::scenePage.isInitialized) {
             scenePage.quickMirrorFolded = info.netaMirrorFolded
             scenePage.quickTrunkOpen = info.netaTrunkOpen
