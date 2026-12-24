@@ -934,10 +934,14 @@ class AmapDesktopGuide(context: Context, private val listener: Listener) {
      */
     fun wakeTargets(): List<String> {
         val candidates = ArrayList<String>(3)
+        addPackage(candidates, AmapCitySource.findAmapPackage(app))
+        addPackage(candidates, "com.autonavi.amapautolite")
+        addPackage(candidates, prefs.extraAmapPackage)
+        addPackage(candidates, prefs.pipApp)
+        addPackage(candidates, prefs.pip2App)
         addPackage(candidates, AMAP_PKG)
         addPackage(candidates, AMAP_PKG_EXTRA)
-        addPackage(candidates, prefs.extraAmapPackage)
-        if (candidates.size <= 1) return candidates
+        if (candidates.isEmpty()) return listOf(AMAP_PKG)
         for (p in listOf(prefs.pipApp, prefs.pip2App)) {
             if (p.isNotEmpty() && candidates.contains(p)) return listOf(p)
         }
@@ -948,6 +952,8 @@ class AmapDesktopGuide(context: Context, private val listener: Listener) {
         if (pkg == null) return
         val trimmed = pkg.trim()
         if (trimmed.isEmpty() || list.contains(trimmed)) return
+        val installed = runCatching { app.packageManager.getPackageInfo(trimmed, 0) }.isSuccess
+        if (!installed) return
         list.add(trimmed)
     }
 

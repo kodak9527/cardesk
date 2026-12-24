@@ -269,6 +269,27 @@ class ClimatePage(context: Context, private val pal: Palette) : FrameLayout(cont
         seatChips[ventKey] = vent
         card.addView(heat, lp(rowX, SEAT_TOP, SEAT_W, SEAT_H))
         card.addView(vent, lp(rowX + SEAT_W + SEAT_GAP, SEAT_TOP, SEAT_W, SEAT_H))
+        if (context.packageName == "com.cardesk.netal") {
+            val massageKey = if (driver) "massageL" else "massageR"
+            val levelKey = if (driver) "massageLevelL" else "massageLevelR"
+            val massage = pillChip("按摩", 16f).apply {
+                setOnClickListener {
+                    VehicleController.cycleSeatMassage(zone)
+                    refresh()
+                }
+            }
+            val level = pillChip("强度", 16f).apply {
+                setOnClickListener {
+                    VehicleController.cycleSeatMassageLevel(zone)
+                    refresh()
+                }
+            }
+            seatChips[massageKey] = massage
+            seatChips[levelKey] = level
+            val massageTop = SEAT_TOP + SEAT_H + SEAT_GAP
+            card.addView(massage, lp(rowX, massageTop, SEAT_W, SEAT_H))
+            card.addView(level, lp(rowX + SEAT_W + SEAT_GAP, massageTop, SEAT_W, SEAT_H))
+        }
     }
 
     /** 风量：标题 + 范围 + 阶梯条 + MAX。 */
@@ -279,7 +300,7 @@ class ClimatePage(context: Context, private val pal: Palette) : FrameLayout(cont
         // 范围提示：「1－7 档」14px 弱字，右端贴到 1330（= 风量条右端 1129 之外再多一截，
         // 与画板里它和 MAX 一起构成右侧的「量程说明」有关）。
         label(
-            card, "1－7 档", 14f, Skin.TEXT_DIM,
+            card, "1－${HvacIds.FAN_MAX} 档", 14f, Skin.TEXT_DIM,
             1180, 175, 150, 38,
             Gravity.CENTER_VERTICAL or Gravity.END,
         )
@@ -449,6 +470,19 @@ class ClimatePage(context: Context, private val pal: Palette) : FrameLayout(cont
         seatChips["seatVL"]?.let { bindChip(it, "通风", s.seatVentDriver > 0); it.level = s.seatVentDriver }
         seatChips["seatHR"]?.let { bindChip(it, "加热", s.seatHeatPassenger > 0); it.level = s.seatHeatPassenger }
         seatChips["seatVR"]?.let { bindChip(it, "通风", s.seatVentPassenger > 0); it.level = s.seatVentPassenger }
+        bindMassageChip("massageL", "massageLevelL", s.seatMassageDriver, s.seatMassageLevelDriver)
+        bindMassageChip("massageR", "massageLevelR", s.seatMassagePassenger, s.seatMassageLevelPassenger)
+    }
+
+    private fun bindMassageChip(massageKey: String, levelKey: String, mode: Int, level: Int) {
+        val on = mode > 0
+        seatChips[massageKey]?.let {
+            bindChip(it, if (on) "按摩$mode" else "按摩", on)
+        }
+        seatChips[levelKey]?.let {
+            val levelText = when (level) { 1 -> "低"; 2 -> "中"; 3 -> "高"; else -> "中" }
+            bindChip(it, if (on) "强度$levelText" else "强度", on)
+        }
     }
 
     /**
@@ -984,16 +1018,16 @@ private class ClimateFanBars(context: Context) : View(context) {
     }
 
     companion object {
-        const val BAR_COUNT = 7
+        const val BAR_COUNT = HvacIds.FAN_MAX
 
-        /** 段宽（画板 62，段与段之间没有间隙）。 */
-        const val BAR_W = 62f
+        /** 段宽（10 段平分 434px，段与段之间没有间隙）。 */
+        const val BAR_W = 43.4f
 
         /** 最矮一段的高度。 */
-        const val BAR_H0 = 49f
+        const val BAR_H0 = 30f
 
         /** 每往右一段长高多少。 */
-        const val BAR_DH = 9f
+        const val BAR_DH = 8f
 
         /** 柱子底边（视图内坐标 = 画板 y326 − 视图顶 216）。 */
         const val BAR_BOTTOM = 110f

@@ -475,10 +475,10 @@ class ShellStatusBar(context: Context) : View(context) {
         // （画板上的图标其实是「两条带滑块的横线」，语义就是设置，
         //  这里保留齿轮路径 —— 车的屏幕小，齿轮比 tune 更好认）。
         // 点击命中区（avatarRect）与回调 `onAvatar` 一点没变。
-        drawSettingsTile(canvas, ink, cy)
-
-        // 驾驶模式胶囊（玻璃底 + 强调色圆点 + 文案）
+        // 驾驶模式胶囊（玻璃底 + 强调色圆点 + 文案）先画在左侧；
+        // 设置按钮紧跟其后，避免被原厂语音形象的左上角浮层遮住。
         drawAssistChip(canvas, ink, cy)
+        drawSettingsTile(canvas, ink, cy, assistRect.right + CHIP_GAP)
 
         // 正中翻页点。⚠️ 宿主（LauncherView）已经加了**可点击的** PageDotsView，
         // 两者画在同一行会叠在一起，所以这里只在「没有兄弟 PageDotsView」时
@@ -498,8 +498,8 @@ class ShellStatusBar(context: Context) : View(context) {
      * 第三百零二轮：方块 34 → 46、齿轮随行内元素一起放大（见 [AVATAR]）。
      * 点击命中区（avatarRect）与回调 `onAvatar` 语义不变。
      */
-    private fun drawSettingsTile(canvas: Canvas, ink: WallpaperContrast.Ink, cy: Float) {
-        avatarRect.set(EDGE, cy - AVATAR / 2f, EDGE + AVATAR, cy + AVATAR / 2f)
+    private fun drawSettingsTile(canvas: Canvas, ink: WallpaperContrast.Ink, cy: Float, left: Float = EDGE) {
+        avatarRect.set(left, cy - AVATAR / 2f, left + AVATAR, cy + AVATAR / 2f)
         // 按压反馈只作用在**这一小块**（围绕它自己的中心）——
         // 状态栏其它内容不跟着动，才看得出「按的是设置入口」。
         withPress(canvas, "avatar", avatarRect.centerX(), cy) {
@@ -521,7 +521,7 @@ class ShellStatusBar(context: Context) : View(context) {
     private fun drawAssistChip(canvas: Canvas, ink: WallpaperContrast.Ink, cy: Float) {
         textPaint.textSize = CHIP_TEXT_SIZE
         textPaint.color = ink.text
-        val chipX = EDGE + AVATAR + CHIP_GAP
+        val chipX = EDGE
         val chipTextW = textPaint.measureText(assistText)
         assistRect.set(
             chipX, cy - CHIP_H / 2f,

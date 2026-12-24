@@ -7,7 +7,7 @@ Windows 工程根目录执行以下命令。需要 JDK 17、Android SDK 35、Bui
     powershell -ExecutionPolicy Bypass -File tools/build_netal.ps1
     powershell -ExecutionPolicy Bypass -File tools/netal-test/run.ps1
 
-安装 app/build/netalFull/CarDesk-NetaL-Desktop-1.8.9.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
+安装 app/build/netalFull/CarDesk-NetaL-Desktop-1.9.0.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
 
 ## 1.8.0 参考 uni-launcher-neta 的特权能力适配
 
@@ -163,6 +163,17 @@ adb -s 10.0.0.2:15555 reboot
 - WiFi 页：开关 WiFi（`OVERRIDE_WIFI_CONFIG/NETWORK_SETTINGS`）、扫描附近网络、已保存网络直接连接/断开、未保存加密网络在弹窗内输入密码后默认 WPA/WPA2 连接，页面底部含个人热点开关；
 - 新增 `ConnectivityController` 统一封装蓝牙 / WiFi 系统服务调用；`privapp-permissions-com.cardesk.netal.xml` 同步补充 `BLUETOOTH_PRIVILEGED`、`NETWORK_SETTINGS`、`OVERRIDE_WIFI_CONFIG`，AndroidManifest 补充 `BLUETOOTH_ADMIN` 等权限；
 - 版本：`1.8.5-netaL`（versionCode `5018`）。车机离线，实车开关与连接效果待上线后复核。
+
+## 1.9.0 高德导航卡、定位、风量/按摩、车窗/行程、氛围灯适配
+
+- **高德车机版**：自动发现新装的 `com.autonavi.amapautolite`，导航卡默认绑定它；点击空卡时优先启动独立高德，未安装时才回退原厂导航；高德广播/区域请求/日夜模式目标包同步更新。
+- **主屏定位北京**：根因是新装高德默认广播「北京」覆盖了持久城市，而主屏清理迁移后 `weather_fix_city` 被写成北京（坐标仍是东莞 22.885,113.918）。现在持久定位坐标/城市优先于高德默认广播，且忽略与持久定位冲突的高德区域广播；主屏会恢复东莞。
+- **语音浮层遮挡设置**：设置齿轮从最左侧移到驾驶模式胶囊右侧，避开原厂 `com.aispeech.lyra.view` 语音形象浮层。
+- **10 档风量与按摩**：`HvacIds.FAN_MAX` 提升为 10，风量条/档位文字/MAX 阈值同步；空调面板主副驾新增「按摩」（关闭/模式1..5循环）与「强度」（低/中/高）按钮，读写 `HZ_SEAT_MASSAGE_SET`（624952687）/`HZ_SEAT_MASSAGE_LEVEL_SET`（624952688，按 area 1/4 分区）。
+- **行程与车窗**：行程卡片改读 `HZ_START_ODOMETER`（559941278）与 `HZ_START_TRAVEL_TIME`（557909661 INT32_VEC）；车窗改读 `HZ_DDCU1_FL/RL_WINPOS`、`HZ_PDCU1_FR/RR_WINPOS`（557843933/934/935/936，0=关，>0=开）。
+- **氛围灯**：新增 `NetaAmbientLightApi`，写 `HZ_ALH_ON`（557843769）、`HZ_ALH_SELECT_COLOUR`（557846375=2 单色）、`HZ_ALH_SELECT_MODE_SET`（557843770=4 通用）、`HZ_ALH_BRIGHTNESS_SET`（557843776）、`HZ_ALH_RGB_SET`（557909309 INT32_VEC）与 `HZ_ALM_MUSIC_RGB`（557911948）；主屏 `MainActivity` 对哪吒 L 使用该后端。
+- **音响通道确认**：`dumpsys car_service` 显示 `USAGE_ASSISTANCE_NAVIGATION_GUIDANCE` 路由到 `BUS01_NAV_GUIDANCE`，媒体 MUSIC 路由到 `BUS00_MEDIA`；新装高德若按标准导航用途播报，会走导航专用通道（头枕），音乐仍走原媒体通道。
+- 版本：`1.9.0-netaL`（versionCode `5023`）。
 
 ## 1.8.9 车辆页传感器实车校准
 

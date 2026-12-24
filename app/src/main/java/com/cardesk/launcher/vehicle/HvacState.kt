@@ -24,6 +24,12 @@ data class HvacState(
     val seatVentDriver: Int = 0,
     val seatHeatPassenger: Int = 0,
     val seatVentPassenger: Int = 0,
+    /** 0=关闭，1..5=按摩模式；仅哪吒 L 使用。 */
+    val seatMassageDriver: Int = 0,
+    val seatMassagePassenger: Int = 0,
+    /** 1=低，2=中，3=高。 */
+    val seatMassageLevelDriver: Int = 2,
+    val seatMassageLevelPassenger: Int = 2,
 ) {
     fun tempOf(zone: Int): Float =
         if (zone == HvacIds.ZONE_DRIVER) tempDriver else tempPassenger
@@ -33,4 +39,10 @@ data class HvacState(
 
     fun seatVentOf(zone: Int): Int =
         if (zone == HvacIds.ZONE_DRIVER) seatVentDriver else seatVentPassenger
+
+    fun seatMassageOf(zone: Int): Int =
+        if (zone == HvacIds.ZONE_DRIVER) seatMassageDriver else seatMassagePassenger
+
+    fun seatMassageLevelOf(zone: Int): Int =
+        if (zone == HvacIds.ZONE_DRIVER) seatMassageLevelDriver else seatMassageLevelPassenger
 }

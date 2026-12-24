@@ -130,7 +130,9 @@ internal class NetaLGateway(private val context: Context) : VehicleGateway {
         H.FAN_SPEED to 557843740, H.BLOWING to 557843746, H.DEFROST_FRONT to 557843967,
         H.DEFROST_REAR to 591398169, H.TEMP to 627049759,
         // 参考 HZEP32 适配资料（uni-launcher-neta）：座椅加热/通风 0..3，area 1=主驾 4=副驾
-        H.SEAT_HEAT to 624952679, H.SEAT_VENT to 624952678
+        H.SEAT_HEAT to 624952679, H.SEAT_VENT to 624952678,
+        // 座椅按摩模式 0..7（6=关闭），强度 0..4（4=关闭），area 1=主驾 4=副驾
+        H.SEAT_MASSAGE to 624952687, H.SEAT_MASSAGE_LEVEL to 624952688
     )
     private val TIRE_PRESSURE_ID = 560006527   // 0x2161057f HZ_BDCS4_TYRE_PRESSURE float[4] kPa
     private val MAINTENANCE_ID = 557844144     // 0x214006b0 HZ_VEHICLE_REMAIN_KM
@@ -143,6 +145,9 @@ internal class NetaLGateway(private val context: Context) : VehicleGateway {
     private val COOLANT_REMAIN_KM_ID = 557844148 // 0x214006b4 HZ_COOLANT_REMAIN_KM
     private val WPC_STATUS_ID = 557846272      // 0x21400f00 HZ_WPC_STATUS 1=待机 2=充电中 10=充满
     private val WPC_ON_ID = 557846273          // 0x21400f01 HZ_WPC_ON 0=OFF 1=ON
+    private val TRIP_START_ODOMETER_ID = 559941278 // 0x2160069e HZ_START_ODOMETER 自启动后里程
+    private val TRIP_START_TIME_ID = 557909661     // 0x2141069d HZ_START_TRAVEL_TIME 启动行驶时间 (INT32_VEC)
+    private val WINDOW_IDS = intArrayOf(557843933, 557843935, 557843934, 557843936) // FL/FR/RL/RR WINPOS
     private val modes = listOf(1,2,4,3,5,6,7)
     private val cycles = listOf(H.CIRC_INNER,H.CIRC_OUTSIDE,H.CIRC_AUTO)
     private val propertyClass = "android.car.hardware.property.ICarProperty"
@@ -180,6 +185,10 @@ internal class NetaLGateway(private val context: Context) : VehicleGateway {
                     H.SEAT_VENT to H.ZONE_PASSENGER,
                     H.SEAT_HEAT to H.ZONE_DRIVER,
                     H.SEAT_VENT to H.ZONE_DRIVER,
+                    H.SEAT_MASSAGE to H.ZONE_PASSENGER,
+                    H.SEAT_MASSAGE_LEVEL to H.ZONE_PASSENGER,
+                    H.SEAT_MASSAGE to H.ZONE_DRIVER,
+                    H.SEAT_MASSAGE_LEVEL to H.ZONE_DRIVER,
                 )) {
                     readValue(func, zone)?.let { v -> listeners.forEach { it(func, zone, v) } }
                 }
@@ -205,17 +214,65 @@ internal class NetaLGateway(private val context: Context) : VehicleGateway {
     override fun registerListener(listener: (Int,Int,Int)->Unit) { listeners.add(listener) }
     override fun unregisterListener(listener: (Int,Int,Int)->Unit) { listeners.remove(listener) }
 
-    private fun number(id: Int, area: Int = 0): Double? {
+    private fun rawValue(id: Int, area: Int = 0): Any? {
         val s = service
-        if (s == null) return CarProperties.readNumber(id,area)?.takeIf { it.isFinite() }
-        return runCatching {
-            val v = Class.forName(propertyClass).getMethod("getProperty",Integer.TYPE,Integer.TYPE)
-                .invoke(s,id,area) ?: return null
-            if (v.javaClass.getMethod("getStatus").invoke(v) != 0) return null
-            (v.javaClass.getMethod("getValue").invoke(v) as Number).toDouble().takeIf { it.isFinite() }
-        }.onFailure {
-            if (it.cause is android.os.DeadObjectException) service = null
-        }.getOrNull()
+        if (s != null) {
+            return runCatching {
+                val v = Class.forName(propertyClass).getMethod("getProperty",Integer.TYPE,Integer.TYPE)
+                    .invoke(s,id,area) ?: return null
+                if (v.javaClass.getMethod("getStatus").invoke(v) != 0) return null
+                v.javaClass.getMethod("getValue").invoke(v)
+            }.onFailure {
+                if (it.cause is android.os.DeadObjectException) service = null
+            }.getOrNull()
+        }
+        return CarProperties.readAnyViaClass(id, area)
+    }
+
+    private fun number(id: Int, area: Int = 0): Double? {
+        val v = rawValue(id, area) as? Number ?: return null
+        return v.toDouble().takeIf { it.isFinite() }
+    }
+
+    private fun intVec(id: Int, area: Int = 0): IntArray? {
+        val raw = rawValue(id, area) ?: return null
+        return when (raw) {
+            is IntArray -> raw
+            is Array<*> -> raw.mapNotNull { (it as? Number)?.toInt() }.toIntArray().takeIf { it.isNotEmpty() }
+            is Number -> intArrayOf(raw.toInt())
+            else -> null
+        }
+    }
+
+    fun windowsOpen(): BooleanArray? {
+        val values = IntArray(4)
+        for (i in 0 until 4) {
+            val v = number(WINDOW_IDS[i])?.toInt() ?: return null
+            if (v !in 0..100) return null
+            values[i] = v
+        }
+        return BooleanArray(4) { values[it] > 0 }
+    }
+
+    fun tripDistanceKm(): Double? = number(TRIP_START_ODOMETER_ID)?.takeIf { it in 0.0..99999.0 && it.isFinite() }
+
+    fun tripDurationMs(): Double? {
+        val v = intVec(TRIP_START_TIME_ID) ?: return null
+        val ms = when {
+            v.size >= 3 -> (v[0] * 3600L + v[1] * 60L + v[2]) * 1000L
+            v.size == 2 -> (v[0] * 60L + v[1]) * 60_000L
+            v.size == 1 -> {
+                val n = v[0]
+                when {
+                    n <= 0 -> 0L
+                    n > 100000 -> n.toLong() // 已是毫秒
+                    n > 1000 -> n * 1000L    // 已是秒
+                    else -> n * 60_000L      // 分钟
+                }
+            }
+            else -> return null
+        }
+        return ms?.takeIf { it >= 0 }?.toDouble()
     }
 
     fun gear(): Char? {
@@ -335,7 +392,7 @@ internal class NetaLGateway(private val context: Context) : VehicleGateway {
     }
 
     private fun area(f: Int, zone: Int) = when(f) {
-        H.TEMP, H.SEAT_HEAT, H.SEAT_VENT -> zone
+        H.TEMP, H.SEAT_HEAT, H.SEAT_VENT, H.SEAT_MASSAGE, H.SEAT_MASSAGE_LEVEL -> zone
         H.DEFROST_REAR -> 2
         else -> 0
     }
@@ -354,6 +411,8 @@ internal class NetaLGateway(private val context: Context) : VehicleGateway {
             H.BLOWING -> modes.indexOf(raw).takeIf { it >= 0 }?.let { HvacCodec.blowingRaw(it) }
             H.FAN_SPEED -> raw.takeIf { it in 0..10 }?.let { HvacCodec.fanRaw(it) }
             H.SEAT_HEAT, H.SEAT_VENT -> raw.takeIf { it in 0..3 }?.let { HvacCodec.seatRaw(f, it) }
+            H.SEAT_MASSAGE -> when (raw) { in 1..5 -> raw; 6 -> 0; else -> null }
+            H.SEAT_MASSAGE_LEVEL -> when (raw) { in 1..3 -> raw; 4 -> 0; else -> null }
             else -> raw.takeIf { it in 0..1 }
         }
     }
@@ -370,6 +429,8 @@ internal class NetaLGateway(private val context: Context) : VehicleGateway {
             H.BLOWING -> modes.getOrNull(value-H.BLOWING_FACE)
             H.FAN_SPEED -> if (value == 0) 0 else (value-H.FAN_SPEED).takeIf { it in 1..H.FAN_MAX }
             H.SEAT_HEAT, H.SEAT_VENT -> HvacCodec.seatLevel(f, value).takeIf { it in 0..3 }
+            H.SEAT_MASSAGE -> when (value) { 0 -> 6; in 1..5 -> value; else -> return false }
+            H.SEAT_MASSAGE_LEVEL -> when (value) { 0 -> 4; in 1..3 -> value; else -> 2 }
             else -> value.takeIf { it in 0..1 }
         } ?: return false
         return write(f,zone,raw)

@@ -4771,7 +4771,7 @@ class ScenePage(context: Context) : View(context) {
         val label: String
         when (id) {
             com.cardesk.launcher.core.SceneQuickControls.MAX_FAN -> {
-                active = s?.power == true && (s.fanLevel ?: 0) >= 7
+                active = s?.power == true && (s.fanLevel ?: 0) >= com.cardesk.launcher.vehicle.HvacIds.FAN_MAX
                 activeColor = Skin.ACCENT
                 label = "最大风挡"
             }

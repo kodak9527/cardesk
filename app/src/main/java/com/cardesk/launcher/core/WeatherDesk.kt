@@ -686,6 +686,29 @@ class WeatherDesk(context: Context, listener: Listener) {
     private fun requestByCityFallback(gen: Int) {
         Thread({
             try {
+                // 先用持久定位坐标反查（离线/室内 GPS 无 fix 时，这比高德默认城市可靠）。
+                val fix = lastLocation()
+                if (fix != null) {
+                    val place = reversePlaceWithRetry(fix.latitude, fix.longitude)
+                    if (!isWeakCity(place.city)) {
+                        val fixedCity = place.city
+                        cityFallbackLatLon = fix.latitude to fix.longitude
+                        cityFallbackName = fixedCity
+                        cityFallbackDistrict = place.district.ifEmpty { amapDistrictFor(fixedCity) }
+                        Logx.i(
+                            LogTags.WEATHER,
+                            "城市兜底使用持久定位",
+                            "city" to fixedCity,
+                            "district" to cityFallbackDistrict,
+                            "lat" to fix.latitude,
+                            "lon" to fix.longitude,
+                        )
+                        if (!queryCarService()) {
+                            Thread({ queryNetwork() }, "weather-network-city").start()
+                        }
+                        return@Thread
+                    }
+                }
                 var city = amapCity()
                 if (city.isNullOrBlank()) {
                     // 还没有城市 → **主动向高德索要区域信息**（第三十一轮新增）。
@@ -784,6 +807,14 @@ class WeatherDesk(context: Context, listener: Listener) {
      * 高德写的城市文件（持久，但真机上常常读不到）。
      */
     private fun amapCity(): String? {
+        // 有持久定位且有上次反查城市时，优先用它 —— 新装三方高德可能默认广播北京，
+        // 直接用高德默认城市会把有坐标的东莞覆盖成北京。
+        val lastDelivered = sp.getString(WEATHER_KEY_CITY, "").orEmpty().trim()
+        if (lastDelivered.isNotEmpty() && !isWeakCity(lastDelivered) && persistedFix() != null) {
+            Logx.i(LogTags.WEATHER, "城市来源：持久定位城市", "city" to lastDelivered)
+            knownCity = lastDelivered
+            return lastDelivered
+        }
         AmapCitySource.broadcastCity?.let {
             Logx.i(LogTags.WEATHER, "城市来源：高德区域广播", "city" to it)
             knownCity = it

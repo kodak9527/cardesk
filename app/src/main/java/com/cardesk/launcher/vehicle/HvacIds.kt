@@ -47,6 +47,10 @@ object HvacIds {
     // 座椅
     const val SEAT_VENT = 0x10050100
     const val SEAT_HEAT = 0x10050200
+    /** 哪吒 L 座椅按摩模式（0=关，1..5=模式）；HZ_SEAT_MASSAGE_SET。 */
+    const val SEAT_MASSAGE = 0x10050300
+    /** 哪吒 L 座椅按摩强度（1=低 2=中 3=高）；HZ_SEAT_MASSAGE_LEVEL_SET。 */
+    const val SEAT_MASSAGE_LEVEL = 0x10050400
 
     // 温度
     const val TEMP = 0x10060100
@@ -104,12 +108,12 @@ object HvacIds {
     const val TEMP_STEP = 0.5f
 
     const val FAN_MIN = 0
-    const val FAN_MAX = 7
+    const val FAN_MAX = 10
 
-    /** 风量加减时的下界：把档位夹在 1..7（0 表示关机）。 */
+    /** 风量加减时的下界：把档位夹在 1..10（0 表示关机）。 */
     const val FAN_MIN_STEP = 1
 
-    /** MAX 风量的中间档（7↔3 两态切换的落点）。 */
+    /** MAX 风量的中间档（10↔3 两态切换的落点）。 */
     const val FAN_MID = 3
 
     /** 空调面板里的吹风模式顺序（UI 索引 -> 可读文案） */

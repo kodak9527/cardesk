@@ -1859,8 +1859,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 // INTERNAL_SYSTEM_WINDOW），且车机只装了原厂内置高德导航、没有独立高德 App，
                 // 因此导航卡改为「打开原厂地图导航」入口。
                 if (isNetaVehicle() && !hasNetaSystemPrivilege()) {
-                    pip.pickText = "打开原厂地图导航"
-                    pipSecondary.pickText = "打开原厂地图导航"
+                    pip.pickText = "打开高德地图导航"
+                    pipSecondary.pickText = "打开高德地图导航"
                     pip.onPickApp = { openNetaMap() }
                     pipSecondary.onPickApp = { openNetaMap() }
                 } else {
@@ -2126,14 +2126,16 @@ class LauncherView(context: Context) : FrameLayout(context) {
     private fun refreshPip() {
         if (!::navPage.isInitialized) return
         if (pipFullscreen) return
-        // 哪吒 L：ActivityView 隐藏 API 受限、跨屏启动应用被系统拒绝（普通安装没有
-        // INTERNAL_SYSTEM_WINDOW），且本车没有独立高德 App。导航卡统一作为原厂地图导航入口。
-        if (isNetaVehicle() && !hasNetaSystemPrivilege()) {
-            navPage.pip.pickText = "打开原厂地图导航"
-            navPage.pip.setContentVisible(page == PAGE_NAV)
-            navPage.pip.showPlaceholder("打开原厂地图导航")
-            navPage.pipSecondary.hide()
-            return
+        // 哪吒 L：默认把导航卡绑定到车机上已安装的独立高德（新装车机版优先），
+        // 已具备 ACTIVITY_EMBEDDING/MANAGE_ACTIVITY_STACKS，优先尝试真正嵌入画中画。
+        if (isNetaVehicle()) {
+            val amapPkg = com.cardesk.launcher.core.AmapCitySource.findAmapPackage(context)
+            val currentInstalled = prefs.pipApp.isNotBlank() &&
+                runCatching { context.packageManager.getPackageInfo(prefs.pipApp, 0) }.isSuccess
+            if (amapPkg != null && (!currentInstalled || (prefs.pipApp == "com.autonavi.amapautp.yh" && amapPkg != prefs.pipApp))) {
+                Logx.i(LogTags.NAV_UI, "默认导航卡绑定到高德", "from" to prefs.pipApp, "to" to amapPkg)
+                prefs.pipApp = amapPkg
+            }
         }
         // 第112轮：桌面启动时**不要**唤起高德。
         //
@@ -2247,10 +2249,6 @@ class LauncherView(context: Context) : FrameLayout(context) {
      */
     private fun togglePipFullscreen() {
         if (!::navPage.isInitialized) return
-        if (isNetaVehicle() && !hasNetaSystemPrivilege()) {
-            openNetaMap()
-            return
-        }
         Logx.event(LogTags.NAV_UI, "画中画全屏切换", "to" to if (pipFullscreen) "还原" else "全屏", "pkg" to prefs.pipApp)
         if (pipFullscreen) {
             exitPipFullscreen()
@@ -3636,6 +3634,22 @@ class LauncherView(context: Context) : FrameLayout(context) {
      */
     private fun openNetaMap(): Boolean {
         if (!isNetaVehicle()) return false
+        val amapPkg = com.cardesk.launcher.core.AmapCitySource.findAmapPackage(context)
+        val amapIntent = amapPkg?.let { pkg ->
+            runCatching { context.packageManager.getLaunchIntentForPackage(pkg) }.getOrNull()
+        }
+        if (amapPkg != null && amapIntent != null) {
+            return runCatching {
+                amapIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                preForceFullscreen(amapPkg)
+                context.startActivity(amapIntent)
+                Logx.event(LogTags.NAV_UI, "哪吒 L：打开高德地图导航", "pkg" to amapPkg)
+                true
+            }.getOrElse {
+                Logx.w(LogTags.NAV_UI, "哪吒 L：打开高德地图失败", it, "pkg" to amapPkg)
+                false
+            }
+        }
         return runCatching {
             val intent = Intent().apply {
                 setClassName(
@@ -3646,11 +3660,11 @@ class LauncherView(context: Context) : FrameLayout(context) {
             }
             preForceFullscreen("com.hozonauto.launcher")
             context.startActivity(intent)
-            Logx.event(LogTags.NAV_UI, "哪吒 L：打开原厂地图导航")
+            Logx.event(LogTags.NAV_UI, "哪吒 L：未安装独立高德，打开原厂地图导航")
             true
         }.getOrElse {
             Logx.w(LogTags.NAV_UI, "哪吒 L：原厂地图导航启动失败", it)
-            toast("原厂地图导航启动失败")
+            toast("地图导航启动失败")
             false
         }
     }

@@ -486,7 +486,13 @@ class MainActivity : Activity() {
         runCatching {
             val ambient = com.cardesk.launcher.core.ambient.AmbientLightController
             ambient.attach(applicationContext)
-            ambient.setApi(com.cardesk.launcher.core.ambient.AdaptapiAmbientLightApi())
+            ambient.setApi(
+                if (applicationContext.packageName == "com.cardesk.netal") {
+                    com.cardesk.launcher.core.ambient.NetaAmbientLightApi()
+                } else {
+                    com.cardesk.launcher.core.ambient.AdaptapiAmbientLightApi()
+                },
+            )
             if (ambient.isEnabled(applicationContext)) ambient.start(applicationContext)
         }.onFailure { Logx.w(LogTags.AMBIENT, "氛围灯启动失败", it) }
 

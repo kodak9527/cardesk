@@ -1157,6 +1157,35 @@ object CarProperties {
     fun writeInt(propId: Int, areaId: Int, value: Int): Boolean =
         writeValue(propId, areaId, Integer.valueOf(value))
 
+    /** 写 INT32_VEC 属性（Integer[] / int[] 双形态尝试，兼容不同 ROM 的 CarPropertyManager）。 */
+    fun writeIntArray(propId: Int, areaId: Int, value: IntArray): Boolean {
+        val m = manager() ?: return false
+        val boxed: Array<Int> = Array(value.size) { value[it] }
+        val attempts = listOf(
+            boxed.javaClass to (boxed as Any),
+            IntArray::class.java to (value as Any),
+        )
+        for ((cls, payload) in attempts) {
+            for (method in m.javaClass.methods) {
+                val params = method.parameterTypes
+                val args: Array<Any?> = when {
+                    method.name == "setIntArrayProperty" && params.size == 3 &&
+                        params[0] == Integer.TYPE -> arrayOf(propId, areaId, payload)
+                    method.name == "setProperty" && params.size == 4 &&
+                        params[0] == Class::class.java -> arrayOf(cls, propId, areaId, payload)
+                    method.name == "setProperty" && params.size == 3 &&
+                        params[0] == Integer.TYPE -> arrayOf(propId, areaId, payload)
+                    method.name == "setProperty" && params.size == 2 -> arrayOf(propId, payload)
+                    else -> continue
+                }
+                val failure = runCatching { method.invoke(m, *args) }.exceptionOrNull()
+                if (failure == null) return true
+            }
+        }
+        Logx.w(LogTags.SIGNAL, "数组属性写入失败", "prop" to VehicleLog.hex(propId))
+        return false
+    }
+
     /** 写一个 byte[] 属性。 */
     fun writeBytes(propId: Int, areaId: Int, value: ByteArray): Boolean =
         writeValue(propId, areaId, value)

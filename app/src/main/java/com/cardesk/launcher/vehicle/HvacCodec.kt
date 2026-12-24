@@ -42,8 +42,8 @@ object HvacCodec {
     fun fanLevel(raw: Int): Int = when {
         raw == HvacIds.FAN_SPEED_AUTO -> HvacIds.FAN_MAX
         raw == 0 || raw == HvacIds.FAN_SPEED -> 0
-        raw in 1..7 -> raw
-        raw in (HvacIds.FAN_SPEED + 1)..(HvacIds.FAN_SPEED + 7) -> raw - HvacIds.FAN_SPEED
+        raw in 1..HvacIds.FAN_MAX -> raw
+        raw in (HvacIds.FAN_SPEED + 1)..(HvacIds.FAN_SPEED + HvacIds.FAN_MAX) -> raw - HvacIds.FAN_SPEED
         else -> 0
     }
 

@@ -350,6 +350,8 @@ object VehicleController {
         act(if (heat) "座椅加热" else "座椅通风", deferUntilReady, zone = zone) {
             setSeatLevel(zone, heat, level)
         }
+    fun cycleSeatMassage(zone: Int) = act("座椅按摩", zone = zone) { cycleSeatMassage(zone) }
+    fun cycleSeatMassageLevel(zone: Int) = act("座椅按摩强度", zone = zone) { cycleSeatMassageLevel(zone) }
 
     /**
      * 切驾驶模式（第九十五轮补丁）：给状态栏「驾驶模式 · xx」胶囊的快捷面板用。

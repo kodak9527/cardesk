@@ -165,6 +165,9 @@ private object SignalTrace {
     var netaOilLow: Int? = null
     var netaCoolantKm: Int? = null
     var netaWpcStatus: Int? = null
+    var netaTripKm: Double? = null
+    var netaTripDurationMs: Double? = null
+    var netaWindows: String? = null
 }
 
 /** 当前网关能给出的车辆概览；真车通道暂时只提供温度/续航这类基础项。 */
@@ -277,6 +280,9 @@ fun currentVehicleInfo(): VehicleInfo {
             val netaLbattLevel = netaLbatt?.let {
                 if (it >= 12.3f) BatteryVoltageProbe.ENERGY_LEVEL_HIGH else BatteryVoltageProbe.ENERGY_LEVEL_LOW
             }
+            val netaWindows = neta?.windowsOpen()
+            val netaTripKm = neta?.tripDistanceKm()
+            val netaTripDurationMs = neta?.tripDurationMs()
             val odometer = neta?.odometer() ?: odoSensor ?: odoProperty ?: -1
             VehicleInfo(
                 netaEnergy = neta?.energy(),
@@ -307,8 +313,8 @@ fun currentVehicleInfo(): VehicleInfo {
                 doorsAllClosed = if (body.valid) body.allClosed else null,
                 hoodClosed = body.hood,
                 trunkClosed = body.trunk,
-                windowsOpen = windows.open,
-                windowsAllClosed = windows.allClosed,
+                windowsOpen = netaWindows ?: windows.open,
+                windowsAllClosed = if (netaWindows != null) !netaWindows.any { it } else windows.allClosed,
                 // 平均油耗优先用**真正的平均值**（onAvgEnergyInfoUpdate 回调）。
                 // 拿不到才退回**单位一致**的行程油耗反解值
                 // （`tripFuel × 100 / tripKm`，仍是 L/100km）——
@@ -326,8 +332,8 @@ fun currentVehicleInfo(): VehicleInfo {
                 coolantWarnEvent = AdaptapiSensors.coolantWarnEvent().takeIf { it > 0 },
                 fuelLowWarnEvent = AdaptapiSensors.fuelLowWarnEvent().takeIf { it > 0 },
                 tripFuelConsumption = trip.tripFuelConsumption,
-                tripKm = trip.tripKm ?: trip2Fallback?.distanceKm,
-                tripDurationMs = trip.tripDurationMs ?: trip2Fallback?.durationMs?.toDouble(),
+                tripKm = netaTripKm ?: trip.tripKm ?: trip2Fallback?.distanceKm,
+                tripDurationMs = netaTripDurationMs ?: trip.tripDurationMs ?: trip2Fallback?.durationMs?.toDouble(),
                 trip1Km = trip1?.distanceKm,
                 trip1DurationMin = trip1?.durationMinutes,
                 trip1AvgFuel = trip1?.avgFuelL100 ?: trip.avgFuelConsumption,
@@ -488,6 +494,19 @@ private fun logSignalChanges(info: VehicleInfo, driveModeRaw: Int?) {
     if (trace.netaWpcStatus != info.netaWpcStatus) {
         Logx.i(LogTags.SIGNAL, "无线充电状态变化", "from" to trace.netaWpcStatus, "to" to info.netaWpcStatus)
         trace.netaWpcStatus = info.netaWpcStatus
+    }
+    if (trace.netaTripKm != info.tripKm) {
+        Logx.i(LogTags.SIGNAL, "行程里程变化", "from" to trace.netaTripKm, "to" to info.tripKm)
+        trace.netaTripKm = info.tripKm
+    }
+    if (trace.netaTripDurationMs != info.tripDurationMs) {
+        Logx.i(LogTags.SIGNAL, "行程时长变化", "from" to trace.netaTripDurationMs, "to" to info.tripDurationMs)
+        trace.netaTripDurationMs = info.tripDurationMs
+    }
+    val winText = info.windowsOpen?.joinToString(",") { if (it) "开" else "关" }
+    if (trace.netaWindows != winText) {
+        Logx.i(LogTags.SIGNAL, "车窗状态变化", "from" to trace.netaWindows, "to" to (winText ?: "不可读"))
+        trace.netaWindows = winText
     }
 }
 

@@ -53,6 +53,9 @@ object AmapCitySource {
     /** 高德车机版在真车上的包名（诊断包实测）。 */
     const val AMAP_YH_PACKAGE = "com.autonavi.amapautp.yh"
 
+    /** 天气持久化 prefs 名（与 WeatherDesk 共用 cardesk）。 */
+    private const val WEATHER_PREFS_NAME = "cardesk"
+
     /** 高德城市文件（省-市-区）。 */
     const val FILE_CITY = "city.txt"
 
@@ -73,15 +76,18 @@ object AmapCitySource {
      */
     fun findAmapPackage(context: Context): String? {
         val pm = context.packageManager
-        val hasYh = runCatching { pm.getPackageInfo(AMAP_YH_PACKAGE, 0) }.isSuccess
-        if (hasYh) return AMAP_YH_PACKAGE
+        for (preferred in listOf("com.autonavi.amapautolite", AMAP_YH_PACKAGE)) {
+            if (runCatching { pm.getPackageInfo(preferred, 0) }.isSuccess) return preferred
+        }
         val candidates = runCatching {
             pm.getInstalledApplications(0)
                 .map { it.packageName }
                 .filter { it.startsWith("com.autonavi.") }
                 .sorted()
         }.getOrDefault(emptyList())
-        return candidates.firstOrNull()
+        return candidates.firstOrNull { pkg ->
+            runCatching { pm.getLaunchIntentForPackage(pkg) != null }.getOrDefault(false)
+        } ?: candidates.firstOrNull()
     }
 
     /**
@@ -114,9 +120,28 @@ object AmapCitySource {
      */
     fun recordArea(area: AmapAreaInfo.Area?) {
         if (area == null) return
-        broadcastArea = area
         val city = AmapAreaInfo.pickCity(area)
         if (city.isNullOrEmpty()) return
+        val ctx = appContext
+        if (ctx != null) {
+            val sp = ctx.getSharedPreferences(WEATHER_PREFS_NAME, Context.MODE_PRIVATE)
+            val lastCity = sp.getString("weather_last_city", "").orEmpty().trim()
+            val prefs = Prefs(ctx)
+            val fixFresh = !prefs.weatherFixLat.isNaN() && !prefs.weatherFixLon.isNaN() &&
+                prefs.weatherFixTime > 0L &&
+                System.currentTimeMillis() - prefs.weatherFixTime <= 6 * 60 * 60 * 1000L
+            val sameCity = WeatherCity.normalizeCityName(city) == WeatherCity.normalizeCityName(lastCity)
+            if (fixFresh && lastCity.isNotEmpty() && !sameCity) {
+                Logx.w(
+                    LogTags.WEATHER,
+                    "忽略与持久定位冲突的高德区域广播",
+                    "amap" to city,
+                    "persisted" to lastCity,
+                )
+                return
+            }
+        }
+        broadcastArea = area
         broadcastCity = city
         val prefs = Prefs(appContext ?: return)
         prefs.weatherCity = city
