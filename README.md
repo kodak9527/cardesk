@@ -20,7 +20,7 @@
 本仓库在保留原版 CarDesk 全部界面与功能的基础上，增加了**哪吒 L（HZEP32 车机）专用适配构建**：
 
 - 包名：`com.cardesk.netal`，应用名：**CarDesk 哪吒L桌面**，独立安装，可覆盖旧版适配包；原版其他车型构建保持不变。
-- 新版输出：`app/build/netalFull/CarDesk-NetaL-Desktop-1.8.1.apk`（versionCode 5014）
+- 新版输出：`app/build/netalFull/CarDesk-NetaL-Desktop-1.8.2.apk`（versionCode 5015）
 - 构建：`powershell -ExecutionPolicy Bypass -File tools/build_netal.ps1`
 - 属性与通道测试：`powershell -ExecutionPolicy Bypass -File tools/netal-test/run.ps1`
 - 媒体卡片（通知使用权）授权命令：
@@ -36,6 +36,7 @@ adb -s 10.0.0.2:15555 shell cmd notification allow_listener com.cardesk.netal/co
 | 原版界面与功能 | 保留原项目 `MainActivity` / `LauncherView` / 全部页面与设置（场景页、导航组合页、应用抽屉、车辆页、设置面板等） |
 | 全屏桌面 | 使用原厂 `WindowManager.LayoutParams.splitState` 分屏协议（`2`=全屏、`0`=分屏），隐藏原厂左侧栏和底部状态栏，真正铺满 1920×1080；点「退出全屏」恢复右侧分屏 |
 | 分屏模式 | 原厂左栏 + CarDesk 右侧区域（1314×984），顶部车况栏显示增程油/电/续航/总里程；保留原厂底部状态栏 |
+| 副驾屏（display 1 / user 10） | 1.8.2：副驾 CarDesk 按全屏布局隐藏原厂 `BottomCarSystemBar`；GlobalDockService 改为在 display 1 创建窗口；主驾 user 0 的 AccessibilityService 同时取得 display 1 的 2032 token，经签名权限保护的跨用户广播交给 user 10，覆盖副驾屏原厂底栏 |
 | 增程双能源 | 特权安装后直接读取 HZ VHAL 属性（电量、油量、纯电续航、燃油续航、总里程），并以已授权的 `DUMP` 只读通道兜底；综合续航为油电相加，缺失项显示未知 |
 | 360 影像 | Dock / 快捷车控 / 车况页入口启动原厂 360 全景（显式启动 `com.hozonauto.panoramic.avm/.EpJ3SplitMainActivity`）；普通应用无权发送原厂受保护广播 |
 | 空调类按键 | 特权安装后直接读写 HZ 空调属性（座椅加热/通风沿用同一映射；`CarPropertyManager.setIntProperty/setFloatProperty`，1.8.1 实车验证温度与电源写入成功）；无权限时自动打开原厂空调应用 `com.hozonauto.hvac` |
@@ -43,9 +44,9 @@ adb -s 10.0.0.2:15555 shell cmd notification allow_listener com.cardesk.netal/co
 | 地图导航卡 | 本车没有独立高德 App，且原厂地图 `MainHomeActivity` 没有声明可嵌入；`INTERNAL_SYSTEM_WINDOW` 在本 ROM 是纯 signature 权限，privapp 白名单无法授予。因此导航页地图卡保持「打开原厂地图导航」，单/双画中画仍不可用（hidden API 白名单已装好，但无法绕过 launchDisplayId 的签名权限校验） |
 | 应用抽屉、首页、返回、分屏切页 | 分屏/全屏下均可用；应用可正常启动 |
 | 原厂设置入口 | 优先打开哪吒 L 原厂设置 `com.hozon.settings` |
-| 特权安装增强（1.8.1 实车验证） | 参考 [uni-launcher-neta](https://github.com/wudishiduomojimo324/uni-launcher-neta) 增加 `/system/priv-app` 安装脚本、privapp 权限白名单与 hidden API 白名单。本机 `INTERNAL_SYSTEM_WINDOW` 为纯 signature，2024 面板拿不到；全局 Dock 改用自带 AccessibilityService 取得 `TYPE_ACCESSIBILITY_OVERLAY(2032)` 窗口 token（层级 31，高于原厂 `Launcher NavBar` 的 24），实车已盖住原厂底栏并响应点击；同时接入空调/座椅 HZ 属性写入与胎压/PM2.5/距保养读取。车机 HZ VHAL 属性表见 [docs/NETA-L.md](docs/NETA-L.md) |
+| 特权安装增强（1.8.1 实车验证，1.8.2 扩展副驾屏） | 参考 [uni-launcher-neta](https://github.com/wudishiduomojimo324/uni-launcher-neta) 增加 `/system/priv-app` 安装脚本、privapp 权限白名单与 hidden API 白名单。本机 `INTERNAL_SYSTEM_WINDOW` 为纯 signature，2024 面板拿不到；全局 Dock 改用自带 AccessibilityService 取得 `TYPE_ACCESSIBILITY_OVERLAY(2032)` 窗口 token（层级 31，高于原厂 `Launcher NavBar` 的 24），主驾已实车验证覆盖原厂底栏并响应点击；1.8.2 增加 `INTERACT_ACROSS_USERS` 并把 display 1 token 交给副驾 user 10，同时让副驾 CarDesk 全屏隐藏原厂底栏。另接入空调/座椅 HZ 属性写入与胎压/PM2.5/距保养读取。车机 HZ VHAL 属性表见 [docs/NETA-L.md](docs/NETA-L.md) |
 
-> 特权安装脚本：`tools/push_netal_system_app.ps1`，权限白名单：[system-patch/privapp-permissions-com.cardesk.netal.xml](system-patch/privapp-permissions-com.cardesk.netal.xml)，hidden API 白名单：[system-patch/hiddenapi-package-whitelist-cardesk-netal.xml](system-patch/hiddenapi-package-whitelist-cardesk-netal.xml)。实测车机通过 `/system/bin/set-verity-state 0` 禁用 verity 后重启，`/system` 以 overlayfs 变为可写，已推送 1.8.1 APK 与两个 XML 并验证 `PRIVILEGED`；此操作会修改系统可写层，回退方法见 [docs/NETA-L.md](docs/NETA-L.md)。普通安装版仍自动保持原厂应用跳转回退。
+> 特权安装脚本：`tools/push_netal_system_app.ps1`，权限白名单：[system-patch/privapp-permissions-com.cardesk.netal.xml](system-patch/privapp-permissions-com.cardesk.netal.xml)，hidden API 白名单：[system-patch/hiddenapi-package-whitelist-cardesk-netal.xml](system-patch/hiddenapi-package-whitelist-cardesk-netal.xml)。实测车机通过 `/system/bin/set-verity-state 0` 禁用 verity 后重启，`/system` 以 overlayfs 变为可写；1.8.1 已实车推送并验证 `PRIVILEGED`，1.8.2 增加 `INTERACT_ACROSS_USERS`（已在实车确认可授予）与副驾屏修复，下次上电后用同一脚本推送 1.8.2 APK/XML 并重启即可。此操作会修改系统可写层，回退方法见 [docs/NETA-L.md](docs/NETA-L.md)。普通安装版仍自动保持原厂应用跳转回退。
 >
 > 全局 Dock 的 2032 窗口需要系统给 AccessibilityService 的 overlay token；特权包持有 `WRITE_SECURE_SETTINGS` 时会自动把 `com.cardesk.netal/com.cardesk.launcher.core.dock.NetaDockAccessibilityService` 追加到 `enabled_accessibility_services`（保留车机已有服务；该服务不读取屏幕内容），开机时若被系统清理会由前台服务低频重试恢复。若需手动关闭，删除 enabled_accessibility_services 里的该组件即可。
 

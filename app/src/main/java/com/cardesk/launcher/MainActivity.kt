@@ -857,7 +857,9 @@ class MainActivity : Activity() {
         logTopTasks("onResume")
         hideSystemUi()
         // 哪吒 L：用户选择过全屏桌面后，每次回到 CarDesk 自动恢复全屏（不依赖默认 HOME）。
+        // 副驾屏（display 1）没有原厂 splitState 分屏协议，始终按全屏布局。
         if (applicationContext.packageName == "com.cardesk.netal" && !netaFullscreen &&
+            !isSecondaryDisplay() &&
             runCatching {
                 com.cardesk.launcher.core.Prefs(applicationContext).flag("neta_fullscreen_enabled", false)
             }.getOrDefault(false)
@@ -978,6 +980,13 @@ class MainActivity : Activity() {
 
     private fun setNetaSplitState(state: Int) {
         if (applicationContext.packageName != "com.cardesk.netal") return
+        if (isSecondaryDisplay()) {
+            // 原厂 splitState 是主驾分屏协议；副驾屏不写它，保持全屏布局。
+            netaFullscreen = false
+            hideSystemUi()
+            launcher?.setNetaFullscreenUi(false)
+            return
+        }
         runCatching {
             val attrs = window.attributes
             val field = attrs.javaClass.getField("splitState")
@@ -1171,10 +1180,17 @@ class MainActivity : Activity() {
         )
     }
 
+    /** 副驾屏（display 1）没有原厂分屏协议，也没有主驾的 Launcher NavBar。 */
+    private fun isSecondaryDisplay(): Boolean {
+        val displayId = runCatching { window.decorView.display?.displayId }.getOrNull()
+            ?: runCatching { windowManager.defaultDisplay.displayId }.getOrDefault(0)
+        return displayId != 0
+    }
+
     private fun hideSystemUi() {
         @Suppress("DEPRECATION")
         if (applicationContext.packageName == "com.cardesk.netal") {
-            if (netaFullscreen) {
+            if (netaFullscreen || isSecondaryDisplay()) {
                 // 哪吒 L 全屏桌面：原厂左栏已被分屏协议隐藏，这里再把顶部状态栏和
                 // 原厂底部状态栏（Launcher NavBar，1920×90）一起隐藏，铺满 1920×1080。
                 window.decorView.systemUiVisibility =

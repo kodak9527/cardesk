@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- 多用户车机：user 0 无障碍服务把副驾屏 overlay token 通过跨用户广播交给 user 10。
+         只允许同签名安装包收发。 -->
+    <permission
+        android:name="${applicationId}.permission.CROSS_USER_TOKEN"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="${applicationId}.permission.CROSS_USER_TOKEN" />
+
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <!-- 应用抽屉「禁用/启用」：仅平台签名的系统应用能拿到此权限，普通安装会降级为提示。 -->
@@ -145,6 +152,17 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/neta_dock_accessibility" />
         </service>
+
+        <!-- 跨用户 overlay token 收发（仅主驾/副驾两个 CarDesk 进程之间，签名权限保护）。 -->
+        <receiver
+            android:name=".core.dock.NetaTokenReceiver"
+            android:exported="true"
+            android:permission="${applicationId}.permission.CROSS_USER_TOKEN">
+            <intent-filter>
+                <action android:name="com.cardesk.netal.action.REQUEST_OVERLAY_TOKEN" />
+                <action android:name="com.cardesk.netal.action.PROVIDE_OVERLAY_TOKEN" />
+            </intent-filter>
+        </receiver>
 
         <!-- 全局 Dock 宿主（第八十七轮）：前台服务 + 常驻窗口。
              exported=false：只由本应用（桌面 / 开机广播 / 设置页）拉起，

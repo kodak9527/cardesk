@@ -7,7 +7,7 @@ Windows 工程根目录执行以下命令。需要 JDK 17、Android SDK 35、Bui
     powershell -ExecutionPolicy Bypass -File tools/build_netal.ps1
     powershell -ExecutionPolicy Bypass -File tools/netal-test/run.ps1
 
-安装 app/build/netalFull/CarDesk-NetaL-Desktop-1.8.1.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
+安装 app/build/netalFull/CarDesk-NetaL-Desktop-1.8.2.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
 
 ## 1.8.0 参考 uni-launcher-neta 的特权能力适配
 
@@ -83,6 +83,30 @@ adb -s 10.0.0.2:15555 reboot
 ```
 
 说明：原车恢复后原厂默认 HOME 未改动；`enabled_accessibility_services` 的原始列表以车机当前为准，以上为本次记录到的三项。`set-verity-state 1` 恢复 verity 后重启，overlayfs 写入层不再生效。
+
+## 1.8.2 副驾屏（display 1 / user 10）覆盖原厂 Dock
+
+### 问题定位
+
+1. 副驾屏由 user 10 的 CarDesk 进程渲染，但 `GlobalDockService` 原先把 `getSystemService(WINDOW_SERVICE)` 的默认 display 当作目标，窗口实际创建在 **display 0**（`dumpsys window` 显示 `u10 CarDesk 全局 Dock mDisplayId=0`），副驾屏上根本没有收到全局 Dock；
+2. 副驾屏原厂底栏是 `com.android.vicelauncher` 的 `BottomCarSystemBar`（`NAVIGATION_BAR`，display 1，`mBaseLayer=241000`）；即使窗口改到 display 1，2038 悬浮窗层级仍只有 `121000`，会被原厂底栏盖住；
+3. 本车 `AccessibilityManagerService.currentUserId=0`，系统不会为副驾 user 10 绑定 `NetaDockAccessibilityService`，所以 user 10 进程自己拿不到 2032 token；之前 1.8.1 的 2032 只在主驾生效；
+4. 副驾 user 10 的 CarDesk `MainActivity` 原先按分屏分支 `hideSystemUi()`（`netaFullscreen=false`），没有隐藏导航栏，CarDesk 自绘 Dock 停在 y≈890..966，原厂 `BottomCarSystemBar`（y=990..1080）仍露出。
+
+### 1.8.2 改动
+
+- **按用户选择目标屏幕**：`GlobalDockService.selectWindowDisplay()` 在 user 10 进程中选择首个非 0 在线 display（本车 display 1），用 `createDisplayContext(display)` 构造副驾屏 WindowManager 与视图；窗口、几何、`realSize()` 都改为针对该 display；`policy_control` 仍只由主驾 user 0 进程管理，避免副驾进程退出时清掉主驾策略。
+- **副驾桌面全屏**：`MainActivity` 识别副驾屏（`displayId != 0`）后始终使用沉浸式全屏标志（`HIDE_NAVIGATION` 等），并把原厂 `splitState` 写入短路为不执行，避免副驾进程误改主驾分屏状态；副驾 CarDesk 的 Dock 因此落到屏幕底部，覆盖原厂 `BottomCarSystemBar`。
+- **主驾 AccessibilityService 同时提供 display 1 的 token**：user 0 的 `NetaDockAccessibilityService` 在 `onServiceConnected()` 中除默认屏外，对每个非 0 在线 display 调用 `createDisplayContext(display)` 并反射读取其 `WindowManager` 的 `mDefaultToken`，存入按 displayId 索引的 token 表。
+- **跨用户 token 传递**：`build_netal.ps1` 增加 `INTERACT_ACROSS_USERS` 权限请求，privapp 白名单同步加入（1.8.2 实车已确认该权限为 `granted=true`，而 `INTERNAL_SYSTEM_WINDOW` 仍不可授予）；新增 `NetaTokenReceiver`（`exported=true`，由同签名自定义权限 `com.cardesk.netal.permission.CROSS_USER_TOKEN` 保护）与 `NetaCrossUser`：user 10 启动后每 5 秒用 `sendBroadcastAsUser(..., user 0)` 请求 display 1 token，user 0 回复后 user 10 用该 token 在本进程、display 1 上创建 `TYPE_ACCESSIBILITY_OVERLAY(2032)` 窗口；
+- **副驾失败保护**：若 2032 添加失败，记录失败 token 并进入 60 秒冷却，退回 2038 时不把残缺的 2038 Dock 显示在副驾屏（避免只露出 22px）；`window.type=2032` 成功后正常显示，其余 1.8.1 逻辑不变。
+- **版本**：`1.8.2-netaL`（versionCode `5015`），APK `app/build/netalFull/CarDesk-NetaL-Desktop-1.8.2.apk`。
+
+### 验证状态（重要）
+
+- 车机下电前已验证：user 0 的 `AccessibilityService` 通过 `createDisplayContext(display 1)` 能在副驾屏创建 `TYPE_ACCESSIBILITY_OVERLAY(2032)` 窗口，实测红色测试层在副驾屏上覆盖了原厂 `BottomCarSystemBar`（layer 31 高于 24）；
+- 已确认 `INTERACT_ACROSS_USERS` 在本车 privapp 白名单下可授予（`granted=true`）；
+- **尚未完成最终整包实车复核**：1.8.2 发布时车机已下电，因此“跨用户广播传 token + user 10 在 display 1 创建 2032 窗口 + 副驾全屏布局”的完整链路需下次上电后推送 1.8.2 复测确认。若跨用户 token 被系统拒绝，日志会记录 `全局 Dock 窗口（type=2032 display=1）添加失败，退回 2038 悬浮窗`，副驾屏将保持原厂底栏且 CarDesk 桌面仍由全屏布局隐藏原厂栏。
 
 ## HZEP32 实车适配
 

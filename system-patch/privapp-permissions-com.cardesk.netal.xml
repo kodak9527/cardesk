@@ -17,6 +17,7 @@
         <permission name="android.permission.MANAGE_ACTIVITY_STACKS"/>
         <permission name="android.permission.SET_APPOP"/>
         <permission name="android.permission.REAL_GET_TASKS"/>
+        <permission name="android.permission.INTERACT_ACROSS_USERS"/>
         <permission name="android.car.permission.CAR_INFO"/>
         <permission name="android.car.permission.CAR_ENERGY_PORTS"/>
         <permission name="android.car.permission.CAR_POWERTRAIN"/>

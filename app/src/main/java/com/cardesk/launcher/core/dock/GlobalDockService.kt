@@ -12,12 +12,14 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.graphics.drawable.BitmapDrawable
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
 import android.util.DisplayMetrics
+import android.view.Display
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -171,6 +173,18 @@ class GlobalDockService : Service() {
      */
     private var useAccessibilityOverlay = false
     private var failedOverlayToken: android.os.IBinder? = null
+    private var activeOverlayToken: android.os.IBinder? = null
+    private var overlayFailureAt = 0L
+
+    /**
+     * 本服务负责的屏幕：主驾 user 0 = display 0；副驾 user 10 = display 1。
+     * 副驾进程的 WindowManager 默认仍在 display 0，必须用 createDisplayContext()
+     * 取到副驾屏的 WindowManager，否则窗口会画到主驾屏且副驾永远看不到。
+     */
+    private var targetDisplayId = Display.DEFAULT_DISPLAY
+    private var targetDisplay: Display? = null
+    private var displayContext: Context? = null
+    private val uiContext: Context get() = displayContext ?: this
 
     private var tick = 0
 
@@ -328,20 +342,48 @@ class GlobalDockService : Service() {
             return
         }
 
-        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        selectWindowDisplay()
+        windowManager = uiContext.getSystemService(WINDOW_SERVICE) as WindowManager
         Logx.i(
             LogTags.DOCK,
             "全局 Dock 服务启动",
             "overlay" to overlay,
             "pid" to android.os.Process.myPid(),
+            "display" to targetDisplayId,
+            "user" to NetaCrossUser.myUserId(),
         )
         startWindow()
         attachRefresh()
         // 服务一起来就把 policy 写成「全局 Dock 模式」：如果用户是先装好 Dock、
         // 桌面进程还没跑起来（比如冷启动直接开导航），policy 也得是全局 Dock 的那套，
-        // 否则原车 Dock 会先露出来一会儿。
+        // 否则原车 Dock 会先露出来一会儿。policy_control 是全局共享的，只由主驾管理。
         applyPolicyAsync("服务启动")
-        ensureNavInsets()    }
+        if (targetDisplayId == Display.DEFAULT_DISPLAY) ensureNavInsets()
+    }
+
+    /** 按进程所属用户绑定屏幕：user 0 → display 0；user 10 → 首个非 0 的在线屏幕。 */
+    private fun selectWindowDisplay() {
+        val dm = getSystemService(DISPLAY_SERVICE) as? DisplayManager
+        val displays = dm?.displays?.filter { it.isValid && it.state == Display.STATE_ON }.orEmpty()
+        val chosen = if (NetaCrossUser.myUserId() != 0) {
+            displays.firstOrNull { it.displayId != Display.DEFAULT_DISPLAY }
+        } else {
+            null
+        }
+        if (chosen != null && chosen.displayId != Display.DEFAULT_DISPLAY) {
+            targetDisplay = chosen
+            targetDisplayId = chosen.displayId
+            displayContext = runCatching { createDisplayContext(chosen) }.getOrNull()
+            if (displayContext == null) {
+                targetDisplay = null
+                targetDisplayId = Display.DEFAULT_DISPLAY
+            }
+        } else {
+            targetDisplay = displays.firstOrNull { it.displayId == Display.DEFAULT_DISPLAY }
+            targetDisplayId = Display.DEFAULT_DISPLAY
+            displayContext = null
+        }
+    }
 
     // ---------------------------------------------------------------- 窗口
 
@@ -354,7 +396,12 @@ class GlobalDockService : Service() {
             checkSelfPermission("android.permission.INTERNAL_SYSTEM_WINDOW") == 0
 
     private fun canNetaAccessibilityOverlay(): Boolean {
-        val token = NetaDockAccessibilityService.overlayToken ?: return false
+        val token = NetaDockAccessibilityService.tokenForDisplay(targetDisplayId) ?: return false
+        if (overlayFailureAt != 0L &&
+            android.os.SystemClock.elapsedRealtime() - overlayFailureAt < 60_000L
+        ) {
+            return false
+        }
         return packageName == "com.cardesk.netal" &&
             token !== failedOverlayToken &&
             runCatching { Settings.canDrawOverlays(this) }.getOrDefault(false)
@@ -366,22 +413,34 @@ class GlobalDockService : Service() {
     private fun startWindow() {
         installDebugHooks()
         if (root != null) return
-        nativeInsets = runCatching { NavInsets.applied(this) }.getOrDefault(false) || canNetaSystemPanel()
+        nativeInsets = targetDisplayId == Display.DEFAULT_DISPLAY &&
+            (runCatching { NavInsets.applied(this) }.getOrDefault(false) || canNetaSystemPanel())
         if (!nativeInsets && packageName == "com.cardesk.netal" &&
-            NetaDockAccessibilityService.overlayToken == null
+            NetaDockAccessibilityService.tokenForDisplay(targetDisplayId) == null
         ) {
-            NetaDockAccessibilityService.ensureEnabled(this)
+            if (targetDisplayId == Display.DEFAULT_DISPLAY) {
+                NetaDockAccessibilityService.ensureEnabled(this)
+            } else {
+                // 副驾 user 10 不会被系统绑定无障碍服务，向主驾 user 0 要 display 1 的 token。
+                NetaCrossUser.requestToken(this, targetDisplayId, ownerUserId = 0)
+            }
         }
         useAccessibilityOverlay = !nativeInsets && canNetaAccessibilityOverlay()
+        activeOverlayToken = if (useAccessibilityOverlay) {
+            NetaDockAccessibilityService.tokenForDisplay(targetDisplayId)
+        } else {
+            null
+        }
 
-        val layer = FrameLayout(this).apply {
+        val viewContext = uiContext
+        val layer = FrameLayout(viewContext).apply {
             // 设计层自己不画东西，Dock / 槽位条的坐标直接按 1920×112 板子摆。
             clipChildren = false
         }
         designLayer = layer
         mountCurrentStyle(layer)
 
-        val host = FrameLayout(this).apply {
+        val host = FrameLayout(viewContext).apply {
             addView(layer, FrameLayout.LayoutParams(DESIGN_WIDTH, DESIGN_BAR_HEIGHT))
         }
 
@@ -403,6 +462,7 @@ class GlobalDockService : Service() {
             LogTags.DOCK,
             "全局 Dock 窗口已创建",
             "type" to lp.type,
+            "display" to targetDisplayId,
             "w" to lp.width,
             "h" to lp.height,
             "y" to lp.y,
@@ -414,22 +474,30 @@ class GlobalDockService : Service() {
         updateVisibility()
     }
 
-    /** 哪吒 L：确保无障碍 token 服务已登记；token 到达/丢失时切换 2032/2038 窗口。 */
+    /** 哪吒 L：确保无障碍 token 已登记；token 到达/丢失/变化时切换 2032/2038 窗口。 */
     private fun ensureNetaAccessibilityOverlay() {
         if (nativeInsets || packageName != "com.cardesk.netal") return
-        if (!useAccessibilityOverlay && NetaDockAccessibilityService.overlayToken == null) {
-            NetaDockAccessibilityService.ensureEnabled(this)
+        val token = NetaDockAccessibilityService.tokenForDisplay(targetDisplayId)
+        if (!useAccessibilityOverlay && token == null) {
+            if (targetDisplayId == Display.DEFAULT_DISPLAY) {
+                NetaDockAccessibilityService.ensureEnabled(this)
+            } else {
+                NetaCrossUser.requestToken(this, targetDisplayId, ownerUserId = 0)
+            }
         }
         trySwitchToAccessibilityOverlay()
     }
 
     /**
-     * 无障碍服务刚连上或断开时，在 2032 与 2038 之间重建全局 Dock 窗口。
+     * 无障碍服务刚连上或断开、token 变化时，在 2032 与 2038 之间重建全局 Dock 窗口。
      */
     private fun trySwitchToAccessibilityOverlay() {
         if (nativeInsets) return
+        val token = NetaDockAccessibilityService.tokenForDisplay(targetDisplayId)
         val wantOverlay = packageName == "com.cardesk.netal" && canNetaAccessibilityOverlay()
-        if (root != null && wantOverlay == useAccessibilityOverlay) return
+        val unchanged = root != null && wantOverlay == useAccessibilityOverlay &&
+            (!wantOverlay || token === activeOverlayToken)
+        if (unchanged) return
         val view = root
         if (view != null) {
             Logx.i(
@@ -437,6 +505,7 @@ class GlobalDockService : Service() {
                 "重建全局 Dock 窗口",
                 "from" to (if (useAccessibilityOverlay) 2032 else 2038),
                 "to" to (if (wantOverlay) 2032 else 2038),
+                "display" to targetDisplayId,
             )
             runCatching { windowManager.removeViewImmediate(view) }
                 .onFailure { Logx.w(LogTags.DOCK, "移除旧全局 Dock 窗口失败", it) }
@@ -448,6 +517,7 @@ class GlobalDockService : Service() {
         params = null
         showing = false
         useAccessibilityOverlay = false
+        activeOverlayToken = null
         startWindow()
     }
 
@@ -461,7 +531,7 @@ class GlobalDockService : Service() {
             leftMargin = DOCK_LEFT_MARGIN
             topMargin = 0
         }
-        val bar = DockBarView(this).apply {
+        val bar = DockBarView(uiContext).apply {
             wireCallbacks(this)
         }
         dock = bar
@@ -580,23 +650,33 @@ class GlobalDockService : Service() {
      * 契约要求「拿不到 RRO 时一切照常」，所以这里必须能退。
      */
     private fun addViewWithFallback(view: View, lp: WindowManager.LayoutParams): Boolean {
-        val attemptedOverlayToken = if (useAccessibilityOverlay) NetaDockAccessibilityService.overlayToken else null
+        val attemptedOverlayToken = if (useAccessibilityOverlay) {
+            NetaDockAccessibilityService.tokenForDisplay(targetDisplayId)
+        } else {
+            null
+        }
         val wasAccessibilityOverlay = useAccessibilityOverlay
         val first = runCatching { windowManager.addView(view, lp) }
         if (first.isSuccess) {
-            if (useAccessibilityOverlay) failedOverlayToken = null
+            if (useAccessibilityOverlay) {
+                failedOverlayToken = null
+                overlayFailureAt = 0L
+                activeOverlayToken = attemptedOverlayToken
+            }
             return true
         }
         if (wasAccessibilityOverlay && attemptedOverlayToken != null) {
             failedOverlayToken = attemptedOverlayToken
+            overlayFailureAt = android.os.SystemClock.elapsedRealtime()
         }
         Logx.w(
             LogTags.DOCK,
-            "全局 Dock 窗口（type=${lp.type}）添加失败，退回 2038 悬浮窗",
+            "全局 Dock 窗口（type=${lp.type} display=$targetDisplayId）添加失败，退回 2038 悬浮窗",
             first.exceptionOrNull() ?: Throwable("addView failed"),
         )
         nativeInsets = false
         useAccessibilityOverlay = false
+        activeOverlayToken = null
         lp.token = null
         lp.type = TYPE_APPLICATION_OVERLAY
         if (!runCatching { Settings.canDrawOverlays(this) }.getOrDefault(false)) {
@@ -623,7 +703,9 @@ class GlobalDockService : Service() {
                 useAccessibilityOverlay -> TYPE_ACCESSIBILITY_OVERLAY
                 else -> TYPE_APPLICATION_OVERLAY
             }
-            if (useAccessibilityOverlay) token = NetaDockAccessibilityService.overlayToken
+            if (useAccessibilityOverlay) {
+                token = NetaDockAccessibilityService.tokenForDisplay(targetDisplayId)
+            }
             format = PixelFormat.TRANSLUCENT
             gravity = Gravity.TOP or Gravity.LEFT
             @Suppress("DEPRECATION")
@@ -703,8 +785,9 @@ class GlobalDockService : Service() {
     /** 真实屏尺寸（含系统栏），用 `getRealMetrics` 拿全屏而不是应用可用区。 */
     private fun realSize(): Pair<Int, Int> {
         val dm = DisplayMetrics()
+        val display = targetDisplay ?: windowManager.defaultDisplay
         @Suppress("DEPRECATION")
-        windowManager.defaultDisplay.getRealMetrics(dm)
+        display.getRealMetrics(dm)
         return dm.widthPixels to dm.heightPixels
     }
 
@@ -782,7 +865,10 @@ class GlobalDockService : Service() {
         // 第204轮：对沉浸名单里的 App 让位。原车栏这时由 policy_control 的
         // `immersive.navigation=<包名>` 一起藏住（见 [GlobalDockPolicyGate]），
         // 所以不会再出现「我们让位、原车栏冒出来」。
-        val want = !suppressed && DockVisibility.want(
+        // 副驾屏只接受 2032 高层窗口：2038 会被原厂 BottomCarSystemBar(layer 24) 遮住，
+        // 只露出顶部 22px，宁可不显示也不能留一条残缺 Dock。
+        val displayCanShowDock = targetDisplayId == Display.DEFAULT_DISPLAY || useAccessibilityOverlay
+        val want = displayCanShowDock && !suppressed && DockVisibility.want(
             nativeInsets = nativeInsets,
             homeForeground = homeForeground,
             immersiveAppForeground = immersiveAppForeground,
@@ -1521,6 +1607,7 @@ class GlobalDockService : Service() {
      * / 销毁那几帧。写的是系统设置，线程走完进程也不依赖它。
      */
     private fun applyPolicyAsync(reason: String) {
+        if (targetDisplayId != Display.DEFAULT_DISPLAY) return
         val app = applicationContext
         val worker = Thread {
             val applied = runCatching { GlobalDockPolicyGate.apply(app) }.getOrDefault(false)
@@ -1533,6 +1620,7 @@ class GlobalDockService : Service() {
 
     /** [GlobalDockPolicyGate.restore] 的后台版本：销毁时无条件撤掉导航栏沉浸。 */
     private fun restorePolicyAsync(reason: String) {
+        if (targetDisplayId != Display.DEFAULT_DISPLAY) return
         val app = applicationContext
         val worker = Thread {
             val applied = runCatching { GlobalDockPolicyGate.restore(app) }.getOrDefault(false)

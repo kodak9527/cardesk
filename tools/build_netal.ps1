@@ -9,7 +9,7 @@ $std="$lib/kotlin-stdlib-1.9.23.jar"
 $src='../main/java/com/cardesk/launcher'
 function CheckExit { if ($LASTEXITCODE) {throw "Build failed $LASTEXITCODE"} }
 $out='app/build/netalFull'
-$ver='1.8.1'
+$ver='1.8.2'
 $apkName="CarDesk-NetaL-Desktop-$ver.apk"
 New-Item -Force -ItemType Directory "$out/gen" | Out-Null
 $manifest=(Get-Content app/src/main/AndroidManifest.xml -Encoding UTF8 -Raw).Replace('${applicationId}','com.cardesk.netal').Replace('<manifest ','<manifest package="com.cardesk.launcher" ')
@@ -21,6 +21,7 @@ $extraPerms=@(
  'android.permission.MANAGE_ACTIVITY_STACKS',
  'android.permission.SET_APPOP',
  'android.permission.REAL_GET_TASKS',
+ 'android.permission.INTERACT_ACROSS_USERS',
  'android.car.permission.CAR_TIRES',
  'android.car.permission.CAR_MILEAGE',
  'android.car.permission.CAR_ENERGY_BATTERY',
@@ -33,7 +34,7 @@ $manifest=$manifest.Replace('android:label="@string/app_name"', 'android:label="
 [IO.File]::WriteAllText("$PWD/$out/AndroidManifest.xml",$manifest)
 & "$bt/aapt2.exe" compile --dir app/src/main/res -o "$out/res.zip"
 CheckExit
-& "$bt/aapt2.exe" link --manifest "$out/AndroidManifest.xml" --rename-manifest-package com.cardesk.netal --min-sdk-version 26 --target-sdk-version 29 --version-code 5014 --version-name "$ver-netaL" -I $android -A app/src/main/assets --java "$out/gen" -o "$out/base.apk" "$out/res.zip"
+& "$bt/aapt2.exe" link --manifest "$out/AndroidManifest.xml" --rename-manifest-package com.cardesk.netal --min-sdk-version 26 --target-sdk-version 29 --version-code 5015 --version-name "$ver-netaL" -I $android -A app/src/main/assets --java "$out/gen" -o "$out/base.apk" "$out/res.zip"
 CheckExit
 & javac --release 8 -d "$out/gen" "$out/gen/com/cardesk/launcher/R.java"
 CheckExit
