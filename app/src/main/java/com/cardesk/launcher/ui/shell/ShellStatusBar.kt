@@ -138,6 +138,27 @@ class ShellStatusBar(context: Context) : View(context) {
         }
 
     /**
+     * 动力电池电量百分比（哪吒 L 增程版直读 HZ 电量）。
+     * **-1 = 无数据**，显示 `--%`；仅在 [batteryVisible] 为 true 时绘制。
+     */
+    var batteryPercent: Int = BATTERY_UNKNOWN_VALUE
+        set(v) {
+            val changed = field != v
+            field = v
+            if (changed) {
+                Logx.i(LogTags.SYS, "状态栏电量变化", "battery" to v)
+                invalidate()
+            }
+        }
+
+    var batteryVisible: Boolean = false
+        set(v) {
+            if (field == v) return
+            field = v
+            invalidate()
+        }
+
+    /**
      * 连接类图标（蜂窝 / WiFi / 热点 / 蓝牙）的**真实状态**（第138轮）。
      *
      * 之前这四个图标是「画上去就一直亮着」的 —— 不管连没连 WiFi、热点开没开，
@@ -209,6 +230,7 @@ class ShellStatusBar(context: Context) : View(context) {
     var showWeather: Boolean = true
     var showLocation: Boolean = true
     var showFuel: Boolean = true
+    var showBattery: Boolean = true
     var showBluetooth: Boolean = true
     var showWifi: Boolean = true
     var showCellular: Boolean = true
@@ -219,6 +241,7 @@ class ShellStatusBar(context: Context) : View(context) {
             showWeather != prefs.statusShowWeather ||
             showLocation != prefs.statusShowLocation ||
             showFuel != prefs.statusShowFuel ||
+            showBattery != prefs.statusShowBattery ||
             showBluetooth != prefs.statusShowBluetooth ||
             showWifi != prefs.statusShowWifi ||
             showCellular != prefs.statusShowCellular
@@ -226,6 +249,7 @@ class ShellStatusBar(context: Context) : View(context) {
         showWeather = prefs.statusShowWeather
         showLocation = prefs.statusShowLocation
         showFuel = prefs.statusShowFuel
+        showBattery = prefs.statusShowBattery
         showBluetooth = prefs.statusShowBluetooth
         showWifi = prefs.statusShowWifi
         showCellular = prefs.statusShowCellular
@@ -282,9 +306,12 @@ class ShellStatusBar(context: Context) : View(context) {
         Logx.d(LogTags.DOCK, "状态栏时钟刷新", "clock" to clockText)
     }
 
-    /** 点头像 / 点状态胶囊。 */
+    /** 点头像 / 点状态胶囊 / 点连接类图标。 */
     var onAvatar: (() -> Unit)? = null
     var onAssist: (() -> Unit)? = null
+    var onBluetooth: (() -> Unit)? = null
+    var onWifi: (() -> Unit)? = null
+    var onHotspot: (() -> Unit)? = null
 
     /**
      * `invalidate()` 被调用的次数（**观测口，第三百零三轮实车闪屏诊断**）。
@@ -370,6 +397,11 @@ class ShellStatusBar(context: Context) : View(context) {
      * 第三百轮：位置 / 天气改成裸元素，不再需要各自的 RectF，已删掉。
      */
     private val assistRect = RectF()
+
+    /** 右上角连接类图标的命中矩形（绘制时更新，触摸时判定）。 */
+    private val bluetoothRect = RectF()
+    private val wifiRect = RectF()
+    private val hotspotRect = RectF()
 
     private val tmp = RectF()
 
@@ -543,11 +575,50 @@ class ShellStatusBar(context: Context) : View(context) {
      * 这一项数据来源是 `VehicleStats.fuelPercent`（见 LauncherView 的赋值），
      * 是油量不是电量，画成电池会误导。差异已在交付说明里列出。
      */
+    private data class RenderSlot(
+        val slot: SystemStatusPolicy.Slot,
+        val placeholder: Boolean = false,
+    )
+
+    /** 右上角要画的连接类图标：连接状态图标 + 始终可点的蓝牙/WiFi 控制入口。 */
+    private fun renderSlots(): List<RenderSlot> {
+        val out = ArrayList<RenderSlot>(statusSlots.size + 2)
+        var hasWireless = false
+        var hasBluetooth = false
+        for (slot in statusSlots) {
+            when (slot.kind) {
+                SystemStatusPolicy.Kind.CELLULAR -> if (showCellular) out.add(RenderSlot(slot))
+                SystemStatusPolicy.Kind.WIFI, SystemStatusPolicy.Kind.HOTSPOT -> if (showWifi) {
+                    out.add(RenderSlot(slot))
+                    hasWireless = true
+                }
+                SystemStatusPolicy.Kind.BLUETOOTH -> if (showBluetooth) {
+                    out.add(RenderSlot(slot))
+                    hasBluetooth = true
+                }
+            }
+        }
+        // 没连 WiFi 时也保留一个弱色 WiFi 控制入口，点开原厂 WiFi 设置。
+        if (showWifi && !hasWireless) {
+            val insertAt = out.indexOfFirst { it.slot.kind == SystemStatusPolicy.Kind.BLUETOOTH }
+                .let { if (it < 0) out.size else it }
+            out.add(insertAt, RenderSlot(SystemStatusPolicy.Slot(SystemStatusPolicy.Kind.WIFI), placeholder = true))
+        }
+        // 蓝牙关闭时也保留一个弱色蓝牙控制入口，点开原厂蓝牙设置。
+        if (showBluetooth && !hasBluetooth) {
+            out.add(RenderSlot(SystemStatusPolicy.Slot(SystemStatusPolicy.Kind.BLUETOOTH), placeholder = true))
+        }
+        return out
+    }
+
     private fun drawRightRow(canvas: Canvas, ink: WallpaperContrast.Ink, cy: Float) {
         // 右侧边距与左侧**不一样**：画板左侧 28、右侧 ≈41（实测 17:10 的右边缘在 1877）。
         // 这里用一个独立常量，免得为了让右边对上而把左边推歪。
         val end = width - EDGE_RIGHT
         var x = end
+        bluetoothRect.setEmpty()
+        wifiRect.setEmpty()
+        hotspotRect.setEmpty()
 
         // 时间（设计稿里是这一行最重的一块：17px 粗体）
         if (showClock) {
@@ -572,15 +643,42 @@ class ShellStatusBar(context: Context) : View(context) {
             x -= FUEL_ICON + ICON_GAP
         }
 
-        // 连接类图标（第138轮）：按真实状态 + 用户自定义显隐开关绘制。
-        for (slot in statusSlots) {
-            val allowed = when (slot.kind) {
-                SystemStatusPolicy.Kind.CELLULAR -> showCellular
-                SystemStatusPolicy.Kind.WIFI, SystemStatusPolicy.Kind.HOTSPOT -> showWifi
-                SystemStatusPolicy.Kind.BLUETOOTH -> showBluetooth
+        // 电量百分比 + 电池图标（哪吒 L 增程版：与油量并列显示）。
+        if (showBattery && batteryVisible) {
+            val pct = if (batteryPercent >= 0) "$batteryPercent%" else BATTERY_UNKNOWN
+            fuelPaint.textSize = FUEL_TEXT_SIZE
+            fuelPaint.color = ink.text
+            val pw = fuelPaint.measureText(pct)
+            canvas.drawText(pct, x - pw, cy + FUEL_TEXT_SIZE / 3f, fuelPaint)
+            x -= pw + FUEL_GAP
+            drawIcon(canvas, x - BATTERY_ICON, cy - BATTERY_ICON / 2f, BATTERY_ICON) {
+                drawBatteryIcon(it, 0f, 0f, batteryPercent)
             }
-            if (!allowed) continue
-            drawIcon(canvas, x - ICON, cy - ICON / 2f, ICON) { drawStatusSlot(it, slot) }
+            x -= BATTERY_ICON + ICON_GAP
+        }
+
+        // 连接类图标（第138轮）：按真实状态 + 用户自定义显隐开关绘制；
+        // 未连接的 WiFi / 未开启的蓝牙用弱色占位，点击打开原厂对应设置页。
+        for (entry in renderSlots()) {
+            val slot = entry.slot
+            val left = x - ICON
+            val top = cy - ICON / 2f
+            val rect = when (slot.kind) {
+                SystemStatusPolicy.Kind.BLUETOOTH -> bluetoothRect
+                SystemStatusPolicy.Kind.WIFI -> wifiRect
+                SystemStatusPolicy.Kind.HOTSPOT -> hotspotRect
+                else -> null
+            }
+            rect?.set(left - ICON_HIT_PAD, top - ICON_HIT_PAD, x + ICON_HIT_PAD, top + ICON + ICON_HIT_PAD)
+            val region = when (slot.kind) {
+                SystemStatusPolicy.Kind.BLUETOOTH -> "bluetooth"
+                SystemStatusPolicy.Kind.WIFI -> "wifi"
+                SystemStatusPolicy.Kind.HOTSPOT -> "hotspot"
+                else -> ""
+            }
+            withPress(canvas, region, left + ICON / 2f, cy) {
+                drawIcon(canvas, left, top, ICON) { drawStatusSlot(it, slot, entry.placeholder) }
+            }
             x -= ICON + ICON_GAP
         }
 
@@ -903,12 +1001,13 @@ class ShellStatusBar(context: Context) : View(context) {
     private fun drawStatusSlot(
         canvas: Canvas,
         slot: com.cardesk.launcher.core.SystemStatusPolicy.Slot,
+        placeholder: Boolean = false,
     ) {
         when (slot.kind) {
             com.cardesk.launcher.core.SystemStatusPolicy.Kind.CELLULAR ->
                 drawCellular(canvas, 0f, 0f, slot.level, slot.signal)
             com.cardesk.launcher.core.SystemStatusPolicy.Kind.WIFI ->
-                drawWifi(canvas, 0f, 0f, slot.level)
+                if (placeholder) drawWifiPlaceholder(canvas, 0f, 0f) else drawWifi(canvas, 0f, 0f, slot.level)
             com.cardesk.launcher.core.SystemStatusPolicy.Kind.HOTSPOT ->
                 drawHotspot(canvas, 0f, 0f, slot.clients, slot.emphasized)
             com.cardesk.launcher.core.SystemStatusPolicy.Kind.BLUETOOTH ->
@@ -978,44 +1077,101 @@ class ShellStatusBar(context: Context) : View(context) {
         val c = iconPaint
         canvas.drawRoundRect(RectF(x + 2f, y + 2f, x + 15f, y + 22f), 2f, 2f, c)
         canvas.drawLine(x + 15f, y + 7f, x + 21f, y + 10f, c)
-        canvas.drawLine(x + 21f, y + 10f, x + 21f, y + 19f, c)
+        canvas.drawLine(x + 21f, y + 10f, x + 19f, y + 19f, c)
         canvas.drawLine(x + 5f, y + 7f, x + 12f, y + 7f, c)
     }
 
+    /** 电池图标（26×26 内部坐标系；按电量填充内部）。 */
+    private fun drawBatteryIcon(canvas: Canvas, x: Float, y: Float, percent: Int) {
+        val c = iconPaint
+        val body = RectF(x + 2f, y + 5f, x + 20f, y + 22f)
+        canvas.drawRoundRect(body, 3f, 3f, c)
+        canvas.drawLine(x + 20f, y + 10f, x + 23f, y + 10f, c)
+        canvas.drawLine(x + 23f, y + 10f, x + 23f, y + 17f, c)
+        val pct = percent.coerceIn(0, 100) / 100f
+        if (pct > 0f) {
+            val innerW = (body.width() - 5f) * pct
+            val fill = RectF(body.left + 2.5f, body.top + 2.5f, body.left + 2.5f + innerW, body.bottom - 2.5f)
+            val fillPaint = Paint(iconFill).apply { color = Skin.overlayTop.text }
+            canvas.drawRoundRect(fill, 1.4f, 1.4f, fillPaint)
+        }
+    }
+
+    /** 未连接 WiFi 时的弱色 WiFi 控制图标（点按可进入原厂 WiFi 设置）。 */
+    private fun drawWifiPlaceholder(canvas: Canvas, x: Float, y: Float) {
+        val color = Skin.overlayTop.faint
+        val dot = Paint(iconFill).apply { this.color = color }
+        canvas.drawCircle(x + 13f, y + 21f, 2.6f, dot)
+        val arc = Paint(iconPaint).apply {
+            this.color = color
+            strokeWidth = 2.2f
+        }
+        repeat(4) { i ->
+            val r = 4.8f + i * 3.1f
+            tmp.set(x + 13f - r, y + 21f - r, x + 13f + r, y + 21f + r)
+            canvas.drawArc(tmp, 225f, 90f, false, arc)
+        }
+    }
+
     private var downHit = false
+    private var downRegion: String? = null
+
+    private fun hitRegion(x: Float, y: Float): String? = when {
+        avatarRect.contains(x, y) -> "avatar"
+        assistRect.contains(x, y) -> "assist"
+        bluetoothRect.contains(x, y) -> "bluetooth"
+        wifiRect.contains(x, y) -> "wifi"
+        hotspotRect.contains(x, y) -> "hotspot"
+        else -> null
+    }
+
+    private fun dispatchRegion(region: String) {
+        when (region) {
+            "avatar" -> {
+                Logx.event(LogTags.DOCK, "状态栏头像点击")
+                onAvatar?.invoke()
+            }
+            "assist" -> {
+                Logx.event(LogTags.DOCK, "状态栏驾驶模式胶囊点击", "assist" to assistText)
+                onAssist?.invoke()
+            }
+            "bluetooth" -> {
+                Logx.event(LogTags.DOCK, "状态栏蓝牙图标点击")
+                onBluetooth?.invoke()
+            }
+            "wifi" -> {
+                Logx.event(LogTags.DOCK, "状态栏 WiFi 图标点击")
+                onWifi?.invoke()
+            }
+            "hotspot" -> {
+                Logx.event(LogTags.DOCK, "状态栏热点图标点击")
+                onHotspot?.invoke()
+            }
+        }
+    }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                // 只有命中头像/胶囊才消费事件，其余位置放行给下层页面
-                downHit = avatarRect.contains(event.x, event.y) || assistRect.contains(event.x, event.y)
-                // 按下哪一块就缩哪一块（命中判定与点击完全一致，不改行为）。
-                // 没命中就**不启动**动画 —— 这一层本来就不消费事件。
-                if (downHit) {
-                    startPress(
-                        if (avatarRect.contains(event.x, event.y)) "avatar" else "assist",
-                    )
-                }
+                // 只有命中可点区域才消费事件，其余位置放行给下层页面。
+                downRegion = hitRegion(event.x, event.y)
+                downHit = downRegion != null
+                if (downHit) startPress(downRegion)
                 return downHit
             }
             MotionEvent.ACTION_UP -> {
                 if (downHit) {
-                    if (avatarRect.contains(event.x, event.y)) {
-                        // 排障场景：「点头像没反应」。
-                        Logx.event(LogTags.DOCK, "状态栏头像点击")
-                        onAvatar?.invoke()
-                    }
-                    if (assistRect.contains(event.x, event.y)) {
-                        Logx.event(LogTags.DOCK, "状态栏驾驶模式胶囊点击", "assist" to assistText)
-                        onAssist?.invoke()
-                    }
+                    val region = hitRegion(event.x, event.y)
+                    if (region != null && region == downRegion) dispatchRegion(region)
                 }
                 downHit = false
+                downRegion = null
                 endPress()
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
                 downHit = false
+                downRegion = null
                 endPress()
                 return false
             }
@@ -1237,6 +1393,12 @@ class ShellStatusBar(context: Context) : View(context) {
         /** 油量图标与百分比之间的距离。第三百轮：14 → 12；第三百零二轮微调 → 13。 */
         const val FUEL_GAP = 16f
 
+        /** 电池图标边长 / 与百分比间距（与油量同一档）。 */
+        const val BATTERY_ICON = 30f
+
+        /** 连接类图标触摸命中区的额外留白（便于车机触控）。 */
+        const val ICON_HIT_PAD = 8f
+
         /** 油量百分比与时钟之间的距离。第三百轮：18 → 16；第三百零二轮微调 → 18。 */
         const val CLOCK_GAP = 21f
 
@@ -1271,6 +1433,12 @@ class ShellStatusBar(context: Context) : View(context) {
 
         /** [fuelPercent] 的「无数据」哨兵值。 */
         const val FUEL_UNKNOWN_VALUE = -1
+
+        /** 没有电量数据时显示 `--%`。 */
+        const val BATTERY_UNKNOWN = "--%"
+
+        /** [batteryPercent] 的「无数据」哨兵值。 */
+        const val BATTERY_UNKNOWN_VALUE = -1
 
         // -------------------------------------------------- 位置 + 天气（第四轮新增）
 

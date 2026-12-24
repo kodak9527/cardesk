@@ -1954,6 +1954,16 @@ class LauncherView(context: Context) : FrameLayout(context) {
             onAvatar = { showSettings() }
             // 第九十五轮补丁：「驾驶模式 · xx」胶囊 → 驾驶模式页（以前误绑到空调页）。
             onAssist = { showDriveMode() }
+            onBluetooth = { openSystemSetting("蓝牙", android.provider.Settings.ACTION_BLUETOOTH_SETTINGS) }
+            onWifi = { openSystemSetting("WiFi", android.provider.Settings.ACTION_WIFI_SETTINGS) }
+            onHotspot = {
+                openSystemSetting(
+                    "热点",
+                    "android.settings.AP_SETTINGS",
+                    "android.settings.TETHER_SETTINGS",
+                    android.provider.Settings.ACTION_WIFI_SETTINGS,
+                )
+            }
         }
         content.addView(statusBar, Ui.frame(Design.W.toInt(), Design.H.toInt()))
 
@@ -2388,6 +2398,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
     fun handleGlobalDockAction(action: String) {
         Logx.event(LogTags.DOCK, "全局 Dock 回桌面动作", "action" to action)
         when (action) {
+            com.cardesk.launcher.MainActivity.ACTION_HOME -> handleExternalHome()
             com.cardesk.launcher.MainActivity.ACTION_DRAWER,
             com.cardesk.launcher.MainActivity.ACTION_APPS -> {
                 // 抽屉是「开关」语义：先收掉再开，避免回到桌面时它已经开着、
@@ -3629,6 +3640,32 @@ class LauncherView(context: Context) : FrameLayout(context) {
             toast("原厂地图导航启动失败")
             false
         }
+    }
+
+    /** 从状态栏打开系统/原厂设置页；解析不到就 toast。 */
+    private fun openSystemSetting(label: String, vararg actions: String) {
+        for (action in actions) {
+            val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val resolved = runCatching {
+                context.packageManager.resolveActivity(intent, 0)
+            }.getOrNull()
+            if (resolved == null) continue
+            if (runCatching { context.startActivity(intent) }.isSuccess) {
+                Logx.event(LogTags.SYS, "状态栏打开${label}设置", "action" to action)
+                return
+            }
+        }
+        val firstAction = actions.firstOrNull() ?: android.provider.Settings.ACTION_SETTINGS
+        val fallback = Intent(firstAction).apply {
+            setClassName("com.hozon.settings", "com.hozon.settings.MainActivity")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (runCatching { context.startActivity(fallback) }.isSuccess) {
+            Logx.event(LogTags.SYS, "状态栏打开${label}设置", "action" to "hozon.settings.MainActivity")
+            return
+        }
+        Logx.w(LogTags.SYS, "状态栏打开${label}设置失败", "actions" to actions.joinToString(","))
+        toast("打不开${label}设置")
     }
 
     private fun toggleClimate() {
@@ -7086,6 +7123,8 @@ fun toggleCam360() {
         // 有真值就显示真值，没有才回落到 `--%`。
         scenePage.fuelPercent = info.fuelPercent
         statusBar.fuelPercent = info.fuelPercent ?: ShellStatusBar.FUEL_UNKNOWN_VALUE
+        statusBar.batteryVisible = info.netaEnergy != null || isNetaVehicle()
+        statusBar.batteryPercent = info.netaEnergy?.batteryPct ?: ShellStatusBar.BATTERY_UNKNOWN_VALUE
         lastVehicleInfo = info
         scenePage.quickCam360On = VehicleController.is360On
         scenePage.quickAmbientOn = prefs.ambientEnabled

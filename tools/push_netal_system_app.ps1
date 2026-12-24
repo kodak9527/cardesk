@@ -5,7 +5,7 @@ param(
 $ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
-if (-not $Apk) { $Apk = 'app\build\netalFull\CarDesk-NetaL-Desktop-1.8.2.apk' }
+if (-not $Apk) { $Apk = 'app\build\netalFull\CarDesk-NetaL-Desktop-1.8.3.apk' }
 if (-not (Test-Path $Apk)) { Write-Host "APK not found: $Apk"; exit 1 }
 $adbDir = if ($env:ANDROID_HOME) { Join-Path $env:ANDROID_HOME 'platform-tools' } else { '' }
 $adb = if ($adbDir -and (Test-Path (Join-Path $adbDir 'adb.exe'))) { Join-Path $adbDir 'adb.exe' } else { 'adb' }

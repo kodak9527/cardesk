@@ -7,7 +7,7 @@ Windows 工程根目录执行以下命令。需要 JDK 17、Android SDK 35、Bui
     powershell -ExecutionPolicy Bypass -File tools/build_netal.ps1
     powershell -ExecutionPolicy Bypass -File tools/netal-test/run.ps1
 
-安装 app/build/netalFull/CarDesk-NetaL-Desktop-1.8.2.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
+安装 app/build/netalFull/CarDesk-NetaL-Desktop-1.8.3.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
 
 ## 1.8.0 参考 uni-launcher-neta 的特权能力适配
 
@@ -107,6 +107,27 @@ adb -s 10.0.0.2:15555 reboot
 - 车机下电前已验证：user 0 的 `AccessibilityService` 通过 `createDisplayContext(display 1)` 能在副驾屏创建 `TYPE_ACCESSIBILITY_OVERLAY(2032)` 窗口，实测红色测试层在副驾屏上覆盖了原厂 `BottomCarSystemBar`（layer 31 高于 24）；
 - 已确认 `INTERACT_ACROSS_USERS` 在本车 privapp 白名单下可授予（`granted=true`）；
 - **尚未完成最终整包实车复核**：1.8.2 发布时车机已下电，因此“跨用户广播传 token + user 10 在 display 1 创建 2032 窗口 + 副驾全屏布局”的完整链路需下次上电后推送 1.8.2 复测确认。若跨用户 token 被系统拒绝，日志会记录 `全局 Dock 窗口（type=2032 display=1）添加失败，退回 2038 悬浮窗`，副驾屏将保持原厂底栏且 CarDesk 桌面仍由全屏布局隐藏原厂栏。
+
+## 1.8.3 全局 Dock 主页键、状态栏电量与蓝牙/WiFi 控制
+
+### 问题与根因
+
+1. **全局 Dock 主页键回到原厂桌面**：`GlobalDockService.goHome()` 发送的是隐式 `Intent(ACTION_MAIN) + CATEGORY_HOME`；本车默认 HOME 是原厂 `com.hozonauto.launcher`，所以桌面不在前台时点主页键会被系统解析到原厂桌面，而不是 CarDesk；
+2. **右上角只有油量没有电量**：`ShellStatusBar` 只接收 `VehicleInfo.fuelPercent`；哪吒增程版的动力电池电量已经由 `NetaLGateway` 读到 `NetaEnergy.batteryPct`（HZ 属性 `0x21600620`），但没有接入状态栏绘制；
+3. **蓝牙图标点击无反应、没有 WiFi 控制入口**：`ShellStatusBar.onTouchEvent` 只处理左上设置齿轮和驾驶模式胶囊两块命中区，右上角连接图标没有命中矩形和回调；WiFi 只在「已连接」时才出现（`SystemStatusPolicy`），本车 WiFi 开着但未连接时界面上完全没有 WiFi 入口。
+
+### 1.8.3 改动
+
+- **主页键**：`MainActivity` 新增 `ACTION_HOME`；`GlobalDockService.goHome()` 改为通过 `toLauncher(ACTION_HOME)` 显式拉起 CarDesk `MainActivity`（`singleTask`）并由 `LauncherView.handleGlobalDockAction("home")` 调用 `handleExternalHome()`，收起抽屉/设置/车况/空调/最近任务等浮层并回到首页；桌面已在前台时仍走进程内直发避免闪烁。
+- **状态栏电量**：`ShellStatusBar` 新增 `batteryPercent` / `batteryVisible`，在油量左侧绘制电池图标（按百分比填充）+ 电量百分比；`LauncherView.refresh()` 用 `info.netaEnergy?.batteryPct` 赋值，哪吒 L（或已有 `netaEnergy`）显示；`Prefs.statusShowBattery` 与设置页「显示电量」开关控制显隐。
+- **蓝牙 / WiFi / 热点控制**：右上角蓝牙、WiFi（含热点）图标绘制时记录命中矩形并支持按压缩放；未连接 WiFi / 关闭蓝牙时仍绘制弱色占位图标（WiFi 占位画完整弱色弧线，蓝牙占位沿用弱色图标），保证始终有点击入口；点击回调经 `LauncherView.openSystemSetting()` 启动 `android.settings.BLUETOOTH_SETTINGS` / `WIFI_SETTINGS` / `AP_SETTINGS`，在本车解析到 `com.hozon.settings/.MainActivity`，失败时回退显式组件并 toast。
+- **构建脚本**：`tools/build_netal.ps1` 自动从本机 Gradle/Kotlin 缓存选择 `kotlin-compiler-embeddable` 与 `kotlin-stdlib`，自动选择已安装的最高 Build Tools / Android Platform；版本 `1.8.3-netaL`（versionCode `5016`）。
+- **版本**：`1.8.3-netaL`（versionCode `5016`），APK `app/build/netalFull/CarDesk-NetaL-Desktop-1.8.3.apk`。
+
+### 验证状态
+
+- Kotlin 编译、aapt2 资源链接、d8 与 apksigner 校验通过，产出 `CarDesk-NetaL-Desktop-1.8.3.apk`；
+- 车机安装与实车交互验证：待车机重新上电后执行推送并复核（全局 Dock 主页键、右上角电量显示、蓝牙/WiFi 图标点击打开原厂设置页）。
 
 ## HZEP32 实车适配
 

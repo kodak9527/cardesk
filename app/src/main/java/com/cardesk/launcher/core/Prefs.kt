@@ -690,6 +690,11 @@ class Prefs(context: Context) {
         get() = flag("status_show_fuel", true)
         set(v) = setFlag("status_show_fuel", v)
 
+    /** 状态栏显示电量百分比与电池图标（默认开）。 */
+    var statusShowBattery: Boolean
+        get() = flag("status_show_battery", true)
+        set(v) = setFlag("status_show_battery", v)
+
     /** 状态栏显示蓝牙图标（默认开）。 */
     var statusShowBluetooth: Boolean
         get() = flag("status_show_bluetooth", true)

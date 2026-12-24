@@ -1588,6 +1588,9 @@ class MainActivity : Activity() {
          */
         const val EXTRA_ACTION = "com.cardesk.launcher.extra.GLOBAL_DOCK_ACTION"
 
+        /** 回 CarDesk 桌面的主页面（全局 Dock 主页键）。 */
+        const val ACTION_HOME = "home"
+
         /** 回桌面并打开应用抽屉（`onApps` / `onAppsDrawer`）。 */
         const val ACTION_DRAWER = "drawer"
 

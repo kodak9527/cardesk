@@ -2,14 +2,36 @@ if ($env:JAVA17_HOME) { $env:JAVA_HOME=$env:JAVA17_HOME }
 $env:Path="$env:JAVA_HOME/bin;$env:Path"
 $ErrorActionPreference='Stop'
 Set-Location "$PSScriptRoot/.."
-$lib=(Get-ChildItem ~/.gradle/wrapper/dists/gradle-8.9-bin -Recurse -Filter kotlin-compiler-embeddable-*.jar | Select-Object -First 1).DirectoryName
-$bt="$env:ANDROID_HOME/build-tools/35.0.0"
-$android="$env:ANDROID_HOME/platforms/android-35/android.jar"
-$std="$lib/kotlin-stdlib-1.9.23.jar"
+$roots=@()
+foreach ($r in @(
+  (Join-Path $env:USERPROFILE '.gradle'),
+  $env:GRADLE_USER_HOME,
+  (Join-Path (Split-Path $env:ANDROID_HOME) 'gradle-home'),
+  $env:ANDROID_HOME
+)) { if ($r -and (Test-Path $r) -and ($roots -notcontains $r)) { $roots += $r } }
+$compiler=$null
+$root=$null
+$std=$null
+foreach ($r in $roots) {
+  $hits=Get-ChildItem $r -Recurse -Filter 'kotlin-compiler-embeddable-*.jar' -ErrorAction SilentlyContinue
+  foreach ($hit in $hits) {
+    $sib=Get-ChildItem $hit.DirectoryName -Filter 'kotlin-stdlib-*.jar' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($sib) { $compiler=$hit; $std=$sib; $root=$r; break }
+  }
+  if ($compiler) { break }
+}
+if (-not $compiler) { throw 'kotlin-compiler-embeddable jar with sibling kotlin-stdlib not found' }
+$lib=$compiler.DirectoryName
+$std=$std.FullName
+$bt=(Get-ChildItem "$env:ANDROID_HOME/build-tools" -Directory | Sort-Object Name -Descending | Select-Object -First 1).FullName
+if (-not $bt) { throw 'Android build-tools not found' }
+$android=(Get-ChildItem "$env:ANDROID_HOME/platforms" -Directory | Where-Object { $_.Name -match '^android-\d+$' } | Sort-Object { [int]($_.Name -replace 'android-','') } -Descending | Select-Object -First 1).FullName
+if (-not $android) { throw 'Android platform jar not found' }
+$android="$android/android.jar"
 $src='../main/java/com/cardesk/launcher'
 function CheckExit { if ($LASTEXITCODE) {throw "Build failed $LASTEXITCODE"} }
 $out='app/build/netalFull'
-$ver='1.8.2'
+$ver='1.8.3'
 $apkName="CarDesk-NetaL-Desktop-$ver.apk"
 New-Item -Force -ItemType Directory "$out/gen" | Out-Null
 $manifest=(Get-Content app/src/main/AndroidManifest.xml -Encoding UTF8 -Raw).Replace('${applicationId}','com.cardesk.netal').Replace('<manifest ','<manifest package="com.cardesk.launcher" ')
@@ -34,7 +56,7 @@ $manifest=$manifest.Replace('android:label="@string/app_name"', 'android:label="
 [IO.File]::WriteAllText("$PWD/$out/AndroidManifest.xml",$manifest)
 & "$bt/aapt2.exe" compile --dir app/src/main/res -o "$out/res.zip"
 CheckExit
-& "$bt/aapt2.exe" link --manifest "$out/AndroidManifest.xml" --rename-manifest-package com.cardesk.netal --min-sdk-version 26 --target-sdk-version 29 --version-code 5015 --version-name "$ver-netaL" -I $android -A app/src/main/assets --java "$out/gen" -o "$out/base.apk" "$out/res.zip"
+& "$bt/aapt2.exe" link --manifest "$out/AndroidManifest.xml" --rename-manifest-package com.cardesk.netal --min-sdk-version 26 --target-sdk-version 29 --version-code 5016 --version-name "$ver-netaL" -I $android -A app/src/main/assets --java "$out/gen" -o "$out/base.apk" "$out/res.zip"
 CheckExit
 & javac --release 8 -d "$out/gen" "$out/gen/com/cardesk/launcher/R.java"
 CheckExit

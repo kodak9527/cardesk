@@ -1428,18 +1428,17 @@ class GlobalDockService : Service() {
         worker.start()
     }
 
-    /** 发 HOME intent 回桌面。 */
+    /** 回到 CarDesk 桌面（不是系统默认桌面）。 */
     private fun goHome() {
         Logx.event(LogTags.DOCK, "全局 Dock：回桌面")
         // 第三百零五轮：桌面已经在前台时不要再发 HOME intent ——
         // 系统会把桌面走一轮 onPause→onResume（实车 08:44 日志里成对出现），
         // 用户看到的就是「按一下闪一下」。画中画全屏的还原走进程内直调。
         if (homeForeground && MainActivity.onExternalHomeInProcess()) return
-        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-        }
-        runCatching { startActivity(intent) }
-            .onFailure { Logx.w(LogTags.DOCK, "回桌面失败", it) }
+        // 不能发隐式 ACTION_MAIN + CATEGORY_HOME：这台车机的默认桌面是原厂
+        // com.hozonauto.launcher，隐式 HOME 会把用户送去原厂桌面而不是 CarDesk。
+        // 显式拉起 MainActivity，并通过 EXTRA_ACTION 回到 CarDesk 首页。
+        toLauncher(MainActivity.ACTION_HOME)
     }
 
     /**

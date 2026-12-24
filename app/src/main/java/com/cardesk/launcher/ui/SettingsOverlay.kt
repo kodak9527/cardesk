@@ -5516,6 +5516,12 @@ class SettingsOverlay(
                 com.cardesk.launcher.ui.shell.ShellStatusBar.refreshAll(context)
                 logSetting("status_show_fuel", "状态栏显示油量", from, on)
             }
+            switchRow("显示电量", prefs.statusShowBattery) { on ->
+                val from = prefs.statusShowBattery
+                prefs.statusShowBattery = on
+                com.cardesk.launcher.ui.shell.ShellStatusBar.refreshAll(context)
+                logSetting("status_show_battery", "状态栏显示电量", from, on)
+            }
             switchRow("显示蓝牙图标", prefs.statusShowBluetooth) { on ->
                 val from = prefs.statusShowBluetooth
                 prefs.statusShowBluetooth = on
