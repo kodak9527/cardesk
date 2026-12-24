@@ -13,25 +13,30 @@ import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.KeyStore
+import java.security.cert.CertificateFactory
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocketFactory
+import javax.net.ssl.TrustManagerFactory
 
 /**
- * 「检测 R2 上的最新版本清单 → 有新版就下载并安装」（第六十九轮起，第八十三轮换源）。
+ * 「检测 NAS 上的最新版本清单 → 有新版就下载并安装」。
  *
- * ## 更新源：Cloudflare R2
+ * ## 更新源：EasyTier 私网 NAS
  *
- * 原来是让用户手填一个 APK 地址（`prefs.updateUrl`）—— 填错就更新不了，
- * 而且地址一变就得重填；接着改成检测**本项目自己的 GitHub Release**。
- *
- * 第八十三轮改成 **Cloudflare R2 自定义域**：车机在国内访问 `api.github.com`
- * 又慢又不稳，而 R2 自定义域走的是 Cloudflare 自己的 CDN，稳得多。
+ * 更新清单与安装包存放在 NAS 的自更新归档目录，车机经 EasyTier 私网访问：
  *
  * ```
- * GET https://file.chuxi.bid/cardesk/latest.json
+ * GET https://10.0.0.1:9443/cardesk/stable/update.json
+ * GET https://10.0.0.1:9443/cardesk/preview/update.json
  * ```
  *
- * R2 只是对象存储、没有「release」这种东西，所以清单格式是我们自己定的
- * （见 [R2Release]）。**下载走同一个域名的匿名访问**——
- * App 里不存任何密钥（仓库是公开的，密钥一旦进包就等于公开）。
+ * 与车载工作台（car-nas-workbench）相同思路：
+ * - 只允许 EasyTier 私网地址 + HTTPS；
+ * - 只信任应用内置的 NAS 私有 CA 证书（`assets/nas-ca.crt`），不退回系统信任链，
+ *   也不接受其它域名的更新包；
+ * - 下载完校验长度与 SHA-256，再走本应用的安装流程。
  *
  * ## 检测时机：**手动触发**
  *
@@ -45,14 +50,17 @@ import java.net.URL
  */
 object AppUpdate {
 
-    /** 更新源的域名（自定义域，走 Cloudflare CDN）。 */
-    const val R2_HOST = "file.chuxi.bid"
+    /** NAS 的 EasyTier 私网地址与更新服务端口。 */
+    const val UPDATE_HOST = "10.0.0.1:9443"
 
-    /** 更新清单的路径（R2 对象 key）。 */
-    const val MANIFEST_PATH = "cardesk/latest.json"
+    /** 内置的 NAS 私有 CA 证书（assets 文件名）。 */
+    const val NAS_CA_ASSET = "nas-ca.crt"
+
+    /** 更新清单的路径（NAS 归档内相对根路径）。 */
+    const val MANIFEST_PATH = "cardesk/stable/update.json"
 
     /** 正式版更新清单的完整地址（App 每次「检查更新」就拉这一个文件）。 */
-    const val MANIFEST_URL = "https://$R2_HOST/$MANIFEST_PATH"
+    const val MANIFEST_URL = "https://$UPDATE_HOST/$MANIFEST_PATH"
 
     // ------------------------------------------------------------------ 更新通道
 
@@ -60,8 +68,8 @@ object AppUpdate {
      * 更新通道：**正式版**（`stable`）。
      *
      * 第三百零九轮起更新分两条通道，用户可以在「设置 → 在线更新 → 更新渠道」里选：
-     * - 正式版：只发**验证过的稳定包**（`cardesk/latest.json`）；
-     * - 开发版：`-preview` 包，功能更新更早、可能不稳（`cardesk/preview/latest.json`）。
+     * - 正式版：只发**验证过的稳定包**（`cardesk/stable/update.json`）；
+     * - 开发版：`-preview` 包，功能更新更早、可能不稳（`cardesk/preview/update.json`）。
      *
      * 两条通道各自一份清单、各自一套安装包，互不干扰 ——
      * 选正式版的用户不会被开发版弹窗打扰，反之亦然。
@@ -71,8 +79,8 @@ object AppUpdate {
     /** 更新通道：**开发版**（`preview`）。 */
     const val CHANNEL_PREVIEW = "preview"
 
-    /** 开发版更新清单的路径（R2 对象 key）。 */
-    const val MANIFEST_PATH_PREVIEW = "cardesk/preview/latest.json"
+    /** 开发版更新清单的路径（NAS 归档内相对根路径）。 */
+    const val MANIFEST_PATH_PREVIEW = "cardesk/preview/update.json"
 
     /** 把任意输入归一成已知通道（空/未知一律当正式版，别让脏数据把用户带到开发版）。 */
     fun normalizeChannel(raw: String?): String =
@@ -91,10 +99,10 @@ object AppUpdate {
         if (normalizeChannel(raw) == CHANNEL_PREVIEW) MANIFEST_PATH_PREVIEW else MANIFEST_PATH
 
     /** 通道对应的清单完整地址。 */
-    fun manifestUrl(raw: String?): String = "https://$R2_HOST/${manifestPath(raw)}"
+    fun manifestUrl(raw: String?): String = "https://$UPDATE_HOST/${manifestPath(raw)}"
 
-    /** 域名根（清单里写相对地址时按它拼开）。 */
-    const val R2_ROOT_URL = "https://$R2_HOST/"
+    /** 更新源根地址（清单里写相对地址时按它拼开）。 */
+    const val UPDATE_ROOT_URL = "https://$UPDATE_HOST/"
 
     /** 公共目录下的子目录名（诊断包、下载的更新包都放这儿）。 */
     const val PUBLIC_DIR_NAME = "CarDesk"
@@ -198,8 +206,30 @@ object AppUpdate {
 
     // ------------------------------------------------------------------ 查询
 
+    /** 构建只信任应用内置 NAS CA 的 TLS SocketFactory（失败返回 null，调用方按网络失败处理）。 */
+    private fun nasSslSocketFactory(context: Context): SSLSocketFactory? = runCatching {
+        val cf = CertificateFactory.getInstance("X.509")
+        val certs = context.applicationContext.assets.open(NAS_CA_ASSET).use {
+            cf.generateCertificates(it)
+        }
+        if (certs.isEmpty()) return@runCatching null
+        val ks = KeyStore.getInstance(KeyStore.getDefaultType())
+        ks.load(null, null)
+        var i = 0
+        for (cert in certs) {
+            ks.setCertificateEntry("nas-ca-${i++}", cert)
+        }
+        val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
+        tmf.init(ks)
+        val ctx = SSLContext.getInstance("TLS")
+        ctx.init(null, tmf.trustManagers, null)
+        ctx.socketFactory
+    }.onFailure {
+        Logx.w(LogTags.SETTING, "NAS CA 加载失败", it)
+    }.getOrNull()
+
     /**
-     * 拉 R2 上的最新版本清单（阻塞）。
+     * 拉 NAS 上的最新版本清单（阻塞）。
      *
      * @return 解析好的清单；**网络失败抛 IOException**，清单结构不对返回 null。
      */
@@ -209,10 +239,12 @@ object AppUpdate {
         timeoutMs: Int = 10_000,
     ): R2Release? {
         val url = manifestUrl(channel)
-        val conn = URL(url).openConnection() as HttpURLConnection
+        val factory = nasSslSocketFactory(context)
+        val conn = URL(url).openConnection() as HttpsURLConnection
+        if (factory != null) conn.sslSocketFactory = factory
         conn.connectTimeout = timeoutMs
         conn.readTimeout = timeoutMs
-        conn.instanceFollowRedirects = true
+        conn.instanceFollowRedirects = false
         conn.setRequestProperty("User-Agent", "CarDesk/${currentVersionName(context)}")
         conn.setRequestProperty("Accept", "application/json")
         val code = conn.responseCode
@@ -222,7 +254,7 @@ object AppUpdate {
         }
         val text = conn.inputStream.bufferedReader().use { it.readText() }
         conn.disconnect()
-        return R2Release.parse(text, R2_ROOT_URL)
+        return R2Release.parse(text, UPDATE_ROOT_URL)
     }
 
     /**
@@ -311,8 +343,12 @@ object AppUpdate {
             Logx.w(LogTags.SETTING, "更新下载失败：清单里没有安装包", "version" to release.version)
             return null
         }
-        if (!apk.url.startsWith("https://")) {
-            Logx.w(LogTags.SETTING, "更新下载失败：仅允许 HTTPS 地址", "url" to apk.url)
+        if (!apk.url.startsWith(UPDATE_ROOT_URL)) {
+            Logx.w(
+                LogTags.SETTING,
+                "更新下载失败：安装包地址不在 NAS 更新源下",
+                "url" to apk.url,
+            )
             return null
         }
         if (apk.sha256.length != 64) {
@@ -326,6 +362,7 @@ object AppUpdate {
             expectSize = apk.size,
             expectSha256 = apk.sha256,
             onProgress = onProgress,
+            sslSocketFactory = nasSslSocketFactory(context),
         )
         return when (result) {
             is FileDownload.Result.Ok -> {

@@ -7,7 +7,7 @@ Windows 工程根目录执行以下命令。需要 JDK 17、Android SDK 35、Bui
     powershell -ExecutionPolicy Bypass -File tools/build_netal.ps1
     powershell -ExecutionPolicy Bypass -File tools/netal-test/run.ps1
 
-安装 app/build/netalFull/CarDesk-NetaL-Desktop-1.8.3.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
+安装 app/build/netalFull/CarDesk-NetaL-Desktop-1.8.4.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
 
 ## 1.8.0 参考 uni-launcher-neta 的特权能力适配
 
@@ -128,6 +128,33 @@ adb -s 10.0.0.2:15555 reboot
 
 - Kotlin 编译、aapt2 资源链接、d8 与 apksigner 校验通过，产出 `CarDesk-NetaL-Desktop-1.8.3.apk`；
 - 车机安装与实车交互验证：待车机重新上电后执行推送并复核（全局 Dock 主页键、右上角电量显示、蓝牙/WiFi 图标点击打开原厂设置页）。
+
+## 1.8.4 在线更新源切换到 NAS
+
+### 更新地址与归档
+
+- 更新地址改为 EasyTier 私网 NAS：正式版 `https://10.0.0.1:9443/cardesk/stable/update.json`，开发版 `https://10.0.0.1:9443/cardesk/preview/update.json`；
+- App 端 `AppUpdate` 固定只访问该 NAS 地址，使用内置 `assets/nas-ca.crt` 作为唯一受信 CA（复用 NAS 现有 `server.crt` / `server.key`，证书 SAN 含 `10.0.0.1`），TLS 失败不回退系统信任链；下载地址必须位于 `https://10.0.0.1:9443/` 下，继续校验大小与 SHA-256；
+- NAS 归档路径（与车载工作台 `releases/android` 同样的发布思路）：`/vol1/1000/car-nas-workbench/releases/cardesk/<channel>/`
+  - `update.json`：当前激活清单（CARDesk 清单格式，含 `version` / `versionCode` / `apk.url` / `size` / `sha256`）；
+  - `versions/<versionCode>/CarDesk-NetaL-Desktop-<version>.apk`：不可变版本归档；
+  - `versions/<versionCode>/update.json`、`SHA256SUMS`；
+  - `history.json`：发布/升级历史；
+  - `.staging/<txn>/`：上传暂存。
+
+### NAS 服务与发布脚本
+
+- 新增 `tools/cardesk_update_server.py`（NAS 上运行的只读 HTTPS 服务，监听 `10.0.0.1:9443`），仅提供 `/healthz`、`/cardesk/<channel>/update.json` 与 `versions` 下 APK，拒绝目录列表与路径逃逸；
+- 新增 `tools/activate_cardesk_release.py`：在 NAS 宿主机校验暂存清单/APK、归档不可变版本、追加历史并原子替换 `update.json`；
+- 新增 `tools/publish_nas.ps1`：通过 SSH 密钥上传暂存并激活，默认宿主 `10.0.0.1`、用户 `admin`、根路径 `/vol1/1000/car-nas-workbench/releases/cardesk`；
+- `tools/build_netal.ps1` 构建完成后默认调用 `publish_nas.ps1` 推送到 NAS（本地调试可传 `-SkipNas`）；
+- NAS 上 `tools/start_cardesk_update_server.sh` 启动服务，并已加入 admin 用户 `crontab @reboot` 保证重启后自动拉起。
+
+### 验证
+
+- 1.8.4 APK（versionCode `5017`，SHA-256 `7982f82dcee4cc943a70acbb9941725012e76b40725b5b03c4782121b1e94b8f`）已通过 `publish_nas.ps1` 发布到 NAS `releases/cardesk/stable/versions/5017/`；
+- 从本机经 EasyTier 访问 `https://10.0.0.1:9443/healthz`、`/cardesk/stable/update.json` 与 APK 下载均通过 CA 校验，下载文件大小与 SHA-256 与清单一致；
+- 车机端在线更新（1.8.4）待车机上线后实车点击「检查更新」复核。
 
 ## HZEP32 实车适配
 

@@ -3,6 +3,8 @@ package com.cardesk.launcher.core.net
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLSocketFactory
 
 /**
  * 通用文件下载（第八十四轮）。
@@ -52,11 +54,15 @@ object FileDownload {
         readTimeoutMs: Int = 30_000,
         onProgress: (Int) -> Unit = {},
         onDetail: (Long, Long, Long) -> Unit = { _, _, _ -> },
+        sslSocketFactory: SSLSocketFactory? = null,
     ): Result {
         val started = System.currentTimeMillis()
         target.parentFile?.mkdirs()
         try {
             val conn = URL(url).openConnection() as HttpURLConnection
+            if (conn is HttpsURLConnection && sslSocketFactory != null) {
+                conn.sslSocketFactory = sslSocketFactory
+            }
             conn.connectTimeout = connectTimeoutMs
             conn.readTimeout = readTimeoutMs
             conn.instanceFollowRedirects = true

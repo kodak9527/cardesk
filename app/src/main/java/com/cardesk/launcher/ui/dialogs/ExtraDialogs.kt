@@ -408,7 +408,7 @@ class UpdateDialog(
         content.addView(line("当前版本：${AppUpdate.versionLabel(context)}"), Ui.linear(-1, -2))
         content.addView(
             line(
-                "更新源：Cloudflare R2 · ${AppUpdate.R2_HOST}" +
+                "更新源：NAS EasyTier · ${AppUpdate.UPDATE_HOST}" +
                     "（${AppUpdate.channelLabel(channel)}）",
             ),
             Ui.linear(-1, -2),
@@ -507,7 +507,7 @@ class UpdateDialog(
             }
             is AppUpdate.CheckResult.Failed -> {
                 setStatus("状态：检查失败")
-                detail.text = "${result.reason}\n\n检查更新需要车机能访问 ${AppUpdate.R2_HOST}。"
+                detail.text = "${result.reason}\n\n检查更新需要车机能通过 EasyTier 访问 NAS ${AppUpdate.UPDATE_HOST}。"
             }
         }
     }

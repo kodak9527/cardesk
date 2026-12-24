@@ -6766,7 +6766,7 @@ class SettingsOverlay(
         note("正式版只推验证过的稳定包；开发版更新更早、可能不稳（版本号带 -preview）")
         kvRow(
             "更新源",
-            "Cloudflare R2 · " + com.cardesk.launcher.core.update.AppUpdate.manifestPath(currentChannel),
+            "NAS EasyTier · " + com.cardesk.launcher.core.update.AppUpdate.manifestUrl(currentChannel),
             true,
         )
         kvRow("当前版本", com.cardesk.launcher.core.update.AppUpdate.versionLabel(context), true)

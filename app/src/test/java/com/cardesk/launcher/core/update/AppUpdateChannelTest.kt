@@ -9,8 +9,8 @@ import org.junit.Test
  * 更新通道（正式版 / 开发版）单测 —— 纯逻辑，不联网。
  *
  * 第三百零九轮：App 可以在设置页选「正式版」或「开发版」，两条通道各查各的清单：
- * - 正式版 → `cardesk/latest.json`
- * - 开发版 → `cardesk/preview/latest.json`
+ * - 正式版 → `cardesk/stable/update.json`
+ * - 开发版 → `cardesk/preview/update.json`
  *
  * 这几条断言就是「两条通道不会串」的底线：清单路径、地址、中文名、未知值回落。
  */
@@ -18,8 +18,8 @@ class AppUpdateChannelTest {
 
     @Test
     fun `正式版与开发版用的是两份不同清单`() {
-        assertEquals("cardesk/latest.json", AppUpdate.manifestPath(AppUpdate.CHANNEL_STABLE))
-        assertEquals("cardesk/preview/latest.json", AppUpdate.manifestPath(AppUpdate.CHANNEL_PREVIEW))
+        assertEquals("cardesk/stable/update.json", AppUpdate.manifestPath(AppUpdate.CHANNEL_STABLE))
+        assertEquals("cardesk/preview/update.json", AppUpdate.manifestPath(AppUpdate.CHANNEL_PREVIEW))
         assertNotEquals(
             AppUpdate.manifestUrl(AppUpdate.CHANNEL_STABLE),
             AppUpdate.manifestUrl(AppUpdate.CHANNEL_PREVIEW),
@@ -27,13 +27,13 @@ class AppUpdateChannelTest {
     }
 
     @Test
-    fun `清单地址挂在 R2 域名下`() {
+    fun `清单地址挂在 NAS 域名下`() {
         assertEquals(
-            "https://file.chuxi.bid/cardesk/latest.json",
+            "https://10.0.0.1:9443/cardesk/stable/update.json",
             AppUpdate.manifestUrl(AppUpdate.CHANNEL_STABLE),
         )
         assertEquals(
-            "https://file.chuxi.bid/cardesk/preview/latest.json",
+            "https://10.0.0.1:9443/cardesk/preview/update.json",
             AppUpdate.manifestUrl(AppUpdate.CHANNEL_PREVIEW),
         )
         // 默认参数 = 正式版（老代码/老调用点不传通道时行为不变）

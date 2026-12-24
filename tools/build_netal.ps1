@@ -1,3 +1,8 @@
+param(
+  [switch]$SkipNas,
+  [string]$NasNotes = '',
+  [string]$NasName = ''
+)
 if ($env:JAVA17_HOME) { $env:JAVA_HOME=$env:JAVA17_HOME }
 $env:Path="$env:JAVA_HOME/bin;$env:Path"
 $ErrorActionPreference='Stop'
@@ -31,7 +36,8 @@ $android="$android/android.jar"
 $src='../main/java/com/cardesk/launcher'
 function CheckExit { if ($LASTEXITCODE) {throw "Build failed $LASTEXITCODE"} }
 $out='app/build/netalFull'
-$ver='1.8.3'
+$ver='1.8.4'
+$verCode=5017
 $apkName="CarDesk-NetaL-Desktop-$ver.apk"
 New-Item -Force -ItemType Directory "$out/gen" | Out-Null
 $manifest=(Get-Content app/src/main/AndroidManifest.xml -Encoding UTF8 -Raw).Replace('${applicationId}','com.cardesk.netal').Replace('<manifest ','<manifest package="com.cardesk.launcher" ')
@@ -56,7 +62,7 @@ $manifest=$manifest.Replace('android:label="@string/app_name"', 'android:label="
 [IO.File]::WriteAllText("$PWD/$out/AndroidManifest.xml",$manifest)
 & "$bt/aapt2.exe" compile --dir app/src/main/res -o "$out/res.zip"
 CheckExit
-& "$bt/aapt2.exe" link --manifest "$out/AndroidManifest.xml" --rename-manifest-package com.cardesk.netal --min-sdk-version 26 --target-sdk-version 29 --version-code 5016 --version-name "$ver-netaL" -I $android -A app/src/main/assets --java "$out/gen" -o "$out/base.apk" "$out/res.zip"
+& "$bt/aapt2.exe" link --manifest "$out/AndroidManifest.xml" --rename-manifest-package com.cardesk.netal --min-sdk-version 26 --target-sdk-version 29 --version-code $verCode --version-name "$ver-netaL" -I $android -A app/src/main/assets --java "$out/gen" -o "$out/base.apk" "$out/res.zip"
 CheckExit
 & javac --release 8 -d "$out/gen" "$out/gen/com/cardesk/launcher/R.java"
 CheckExit
@@ -78,6 +84,15 @@ try {
  CheckExit
  Write-Host "APK: $out/$apkName"
 } finally { Pop-Location }
+
+if (-not $SkipNas) {
+  $apkPath = "$out/$apkName"
+  $nameArg = if ($NasName) { $NasName } else { [System.Net.WebUtility]::HtmlDecode('CarDesk &#x54EA;&#x5412;L&#x684C;&#x9762; ' + $ver) }
+  $pubArgs = @('-Version', $ver, '-Code', $verCode, '-Channel', 'stable', '-Name', $nameArg)
+  if ($NasNotes) { $pubArgs += @('-Notes', $NasNotes) }
+  & powershell -ExecutionPolicy Bypass -File tools/publish_nas.ps1 -Apk $apkPath @pubArgs
+  if ($LASTEXITCODE) { throw "NAS publish failed $LASTEXITCODE" }
+}
 
 
 
