@@ -20,7 +20,7 @@
 本仓库在保留原版 CarDesk 全部界面与功能的基础上，增加了**哪吒 L（HZEP32 车机）专用适配构建**：
 
 - 包名：`com.cardesk.netal`，应用名：**CarDesk 哪吒L桌面**，独立安装，可覆盖旧版适配包；原版其他车型构建保持不变。
-- 新版输出：`app/build/netalFull/CarDesk-NetaL-Desktop-1.9.0.apk`（versionCode 5023）
+- 新版输出：`app/build/netalFull/CarDesk-NetaL-Desktop-1.9.1.apk`（versionCode 5024）
 - 构建：`powershell -ExecutionPolicy Bypass -File tools/build_netal.ps1`
 - 属性与通道测试：`powershell -ExecutionPolicy Bypass -File tools/netal-test/run.ps1`
 - 媒体卡片（通知使用权）授权命令：

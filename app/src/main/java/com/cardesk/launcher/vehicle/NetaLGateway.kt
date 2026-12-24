@@ -147,7 +147,8 @@ internal class NetaLGateway(private val context: Context) : VehicleGateway {
     private val WPC_ON_ID = 557846273          // 0x21400f01 HZ_WPC_ON 0=OFF 1=ON
     private val TRIP_START_ODOMETER_ID = 559941278 // 0x2160069e HZ_START_ODOMETER 自启动后里程
     private val TRIP_START_TIME_ID = 557909661     // 0x2141069d HZ_START_TRAVEL_TIME 启动行驶时间 (INT32_VEC)
-    private val WINDOW_IDS = intArrayOf(557843933, 557843935, 557843934, 557843936) // FL/FR/RL/RR WINPOS
+    private val WINDOW_POS_ID = 0x13400bc0         // AOSP WINDOW_POS：本车按 16/64/256/1024 注册四窗
+    private val WINDOW_AREAS = intArrayOf(16, 64, 256, 1024) // FL/FR/RL/RR
     private val modes = listOf(1,2,4,3,5,6,7)
     private val cycles = listOf(H.CIRC_INNER,H.CIRC_OUTSIDE,H.CIRC_AUTO)
     private val propertyClass = "android.car.hardware.property.ICarProperty"
@@ -245,13 +246,13 @@ internal class NetaLGateway(private val context: Context) : VehicleGateway {
     }
 
     fun windowsOpen(): BooleanArray? {
-        val values = IntArray(4)
+        val values = FloatArray(4)
         for (i in 0 until 4) {
-            val v = number(WINDOW_IDS[i])?.toInt() ?: return null
-            if (v !in 0..100) return null
+            val v = number(WINDOW_POS_ID, WINDOW_AREAS[i])?.toFloat() ?: return null
+            if (!v.isFinite() || v < 0f || v > 100.5f) return null
             values[i] = v
         }
-        return BooleanArray(4) { values[it] > 0 }
+        return BooleanArray(4) { values[it] > 0.5f }
     }
 
     fun tripDistanceKm(): Double? = number(TRIP_START_ODOMETER_ID)?.takeIf { it in 0.0..99999.0 && it.isFinite() }
