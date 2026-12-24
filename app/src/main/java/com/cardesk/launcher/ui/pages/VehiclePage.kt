@@ -137,10 +137,9 @@ class VehiclePage(context: Context, private val pal: Palette) : FrameLayout(cont
     private var sensorCoolantPill: TextView? = null
     private var sensorFuelWarnPill: TextView? = null
 
-    /** 哪吒 L 实际可用的 HZ 传感器：电源 / 12V 电瓶 / 机油压力 / 冷却液保养。 */
+    /** 哪吒 L 实际可用的 HZ 传感器：电源 / 12V 电瓶 / 冷却液保养。 */
     private var netaPowerPill: TextView? = null
     private var netaBatteryPill: TextView? = null
-    private var netaOilPressurePill: TextView? = null
     private var netaCoolantPill: TextView? = null
     private val tireValues = arrayOfNulls<TextView>(4)
     private val carView: TopCarView
@@ -476,7 +475,6 @@ class VehiclePage(context: Context, private val pal: Palette) : FrameLayout(cont
         if (isNeta) {
             netaPowerPill = addSensorRow("电源状态", false)
             netaBatteryPill = addSensorRow("12V 电瓶", true)
-            netaOilPressurePill = addSensorRow("机油压力", true)
             netaCoolantPill = addSensorRow("冷却液保养", true)
         } else {
             sensorIgnitionPill = addSensorRow("电源状态", false)
@@ -812,19 +810,6 @@ class VehiclePage(context: Context, private val pal: Palette) : FrameLayout(cont
             val color = when (info.batteryEnergyLevel) {
                 BatteryVoltageProbe.ENERGY_LEVEL_HIGH -> pal.ok
                 BatteryVoltageProbe.ENERGY_LEVEL_LOW -> pal.warn
-                else -> pal.textFaint
-            }
-            bindSensorPill(pill, label, color)
-        }
-        netaOilPressurePill?.let { pill ->
-            val label = when (info.netaOilLowPressure) {
-                0 -> "正常"
-                1 -> "压力低"
-                else -> "--"
-            }
-            val color = when (info.netaOilLowPressure) {
-                0 -> pal.ok
-                1 -> pal.danger
                 else -> pal.textFaint
             }
             bindSensorPill(pill, label, color)
