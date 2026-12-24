@@ -1866,6 +1866,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 onOpenClimateIdeal = { toggleClimate() }
                 onOpen360Ideal = { openCam360() }
                 onEditIdealCards = { showIdealCardEdit() }
+                onLanAction = { key -> handleLanAction(key) }
                 pip.onOpenFullscreen = { pkg -> openAppFullscreen(pkg) }
                 // 副画的降级卡片同样走全屏打开
                 pipSecondary.onOpenFullscreen = { pkg -> openAppFullscreen(pkg) }
@@ -4242,6 +4243,92 @@ fun toggleCam360() {
     }
 
     /** 打开桌面「快捷车控」卡片自定义编辑面板（19 项一键车控自由勾选与排序）。 */
+    private fun handleLanAction(key: String) {
+        Logx.i(LogTags.APP, "岚境主屏操作", "key" to key)
+        when (key) {
+            "lights", "assist" -> openVehiclePage()
+            "energy" -> {
+                if (context.applicationContext.packageName == "com.cardesk.netal") {
+                    launchQuickApp("com.hozonauto.energyflow")
+                } else {
+                    openVehiclePage()
+                }
+            }
+            "voice" -> toast("语音助手：请直接说“你好，哪吒”")
+            "volume" -> {
+                runCatching {
+                    val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return@runCatching
+                    val muted = am.isStreamMute(android.media.AudioManager.STREAM_MUSIC)
+                    am.adjustStreamVolume(
+                        android.media.AudioManager.STREAM_MUSIC,
+                        if (muted) android.media.AudioManager.ADJUST_UNMUTE else android.media.AudioManager.ADJUST_MUTE,
+                        0,
+                    )
+                }.onFailure { toast("音量调节不可用") }
+            }
+            "bt" -> showNetworkDialog(com.cardesk.launcher.ui.dialogs.NetworkControlDialog.Tab.BLUETOOTH)
+            "theme" -> toggleDayNightNow()
+            "network" -> showNetworkDialog(com.cardesk.launcher.ui.dialogs.NetworkControlDialog.Tab.WIFI)
+            "weather" -> {
+                refreshWeather()
+                toast("天气已刷新：${weatherCity.ifBlank { "--" }} ${weatherSky.ifBlank { "" }} ${weatherTemp?.let { "${it}°C" } ?: ""}".trim())
+            }
+            "bell" -> toast("暂无新通知")
+            "clock", "console", "dock_console" -> showSceneQuickControls()
+            "map_search", "map_idle", "map_nav", "map_open" -> openNetaMap()
+            "map_fullscreen", "dock_map", "map_summary" -> togglePipFullscreen()
+            "map_pick" -> if (isNetaVehicle() && !hasNetaSystemPrivilege()) openNetaMap() else showPipPicker(false)
+            "media_play" -> {
+                MusicController.get().playPause("岚境媒体条")
+                refresh()
+            }
+            "media_next" -> {
+                MusicController.get().next()
+                refresh()
+            }
+            "media_source" -> openSourceMenu(navPage.musicCardRect, SourceMenuLayer.Placement.OVER)
+            "media_open" -> openCurrentMusicApp()
+            "dock_home" -> goHome()
+            "dock_360", "park_360" -> openCam360()
+            "dock_vehicle" -> openVehiclePage()
+            "dock_apps" -> toggleDrawer()
+            "mirror", "park_mirror" -> {
+                executeSceneQuickControl(com.cardesk.launcher.core.SceneQuickControls.MIRROR_FOLD)
+                refresh()
+            }
+            "trunk", "park_trunk" -> {
+                executeSceneQuickControl(com.cardesk.launcher.core.SceneQuickControls.TRUNK_OPEN)
+                refresh()
+            }
+            "oil", "park_oil" -> {
+                executeSceneQuickControl(com.cardesk.launcher.core.SceneQuickControls.OIL_CAP_LOCK)
+                refresh()
+            }
+            "temp_minus" -> {
+                if (!openNetaClimate()) {
+                    VehicleController.stepTemp(HvacIds.ZONE_DRIVER, -0.5f)
+                    refresh()
+                }
+            }
+            "temp_plus" -> {
+                if (!openNetaClimate()) {
+                    VehicleController.stepTemp(HvacIds.ZONE_DRIVER, 0.5f)
+                    refresh()
+                }
+            }
+            "temp_open", "climate", "seat" -> toggleClimate()
+            "defrost" -> {
+                executeSceneQuickControl(com.cardesk.launcher.core.SceneQuickControls.DEFROST_FRONT)
+                refresh()
+            }
+            "ambient" -> {
+                executeSceneQuickControl(com.cardesk.launcher.core.SceneQuickControls.AMBIENT_TOGGLE)
+                refresh()
+            }
+            "drive_mode" -> showDriveMode()
+        }
+    }
+
     private fun showIdealCardEdit() {
         if (!::navPage.isInitialized) return
         val dialog = com.cardesk.launcher.ui.dialogs.IdealCardEditDialog(
@@ -7013,7 +7100,8 @@ fun toggleCam360() {
         val globalCovering = globalReserved &&
             runCatching { com.cardesk.launcher.core.dock.GlobalDockService.isShowing() }
                 .getOrDefault(false)
-        val hide = (prefs.hideHomeDock && !DockBarView.reorderMode) || settings != null || globalCovering
+        val lanHome = context.applicationContext.packageName == "com.cardesk.netal" && page == PAGE_NAV
+        val hide = (prefs.hideHomeDock && !DockBarView.reorderMode) || settings != null || globalCovering || lanHome
         Logx.d(
             LogTags.DOCK,
             "Dock 可见性",
@@ -7041,7 +7129,7 @@ fun toggleCam360() {
         // （原车状态栏的隐藏走 `prefs.hideStatus` → policy_control，不影响这一条。）
         // 第三十七轮：「隐藏导航页状态栏」这个开关的**默认值改成 false**（见 `Prefs.hideNavStatus`），
         // 所以现在两页都显示状态栏 —— 用户要求「桌面第二页也需要显示状态栏」。
-        val hideBar = page == PAGE_NAV && prefs.hideNavStatus
+        val hideBar = (page == PAGE_NAV && prefs.hideNavStatus) || lanHome
         val barVis = if (hideBar) View.GONE else View.VISIBLE
         if (statusBar.visibility != barVis) statusBar.visibility = barVis
         // 第八十二轮：翻页圆点搬进了**状态栏那一行**的中间，
@@ -7067,13 +7155,15 @@ fun toggleCam360() {
         // 第五十二轮：状态栏缩到 2/3，内容基线 110 → 73，卡片高度跟着长高。
         // 导航页的顶距只取决于 prefs.hideNavStatus（与当前在首页还是导航页无关），
         // 这样离屏预热的导航页始终与进场后的最终高度一致，切页不再触发 VirtualDisplay.resize。
-        val navTop = if (prefs.hideNavStatus) {
+        val navTop = if (lanHome) {
+            0
+        } else if (prefs.hideNavStatus) {
             com.cardesk.launcher.ui.pages.NavPage.NAV_CONTENT_TOP_NO_STATUS
         } else {
             com.cardesk.launcher.ui.pages.NavPage.NAV_CONTENT_TOP
         }
         // 高度跟着顶部一起算：底部对齐 Dock 上沿（1080 − 112 = 968，第192轮 Dock 高 112 贴底）。
-        val navHeight = DOCK_TOP_Y - navTop
+        val navHeight = if (lanHome) Design.H.toInt() else DOCK_TOP_Y - navTop
         (navPage.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
             if (lp.topMargin != navTop || lp.height != navHeight) {
                 lp.topMargin = navTop
@@ -7351,6 +7441,7 @@ fun toggleCam360() {
             0f
         }
         navPage.progress = progress
+        navPage.syncLanDeck()
         dock.bindMedia(
             track?.title?.ifBlank { "暂无播放" } ?: "暂无播放",
             track?.artist?.ifBlank { "" } ?: "",
@@ -7745,6 +7836,7 @@ fun toggleCam360() {
 
     /** 翻页步进（：取模循环）。 */
     private fun swipePage(step: Int) {
+        if (context.applicationContext.packageName == "com.cardesk.netal") return
         showPage(if (step >= 0) nextPage(page) else prevPage(page))
     }
 

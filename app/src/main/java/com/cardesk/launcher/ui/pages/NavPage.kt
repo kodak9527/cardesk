@@ -34,6 +34,7 @@ import com.cardesk.launcher.ui.pip.PipRatioStore
 import com.cardesk.launcher.ui.pip.PipSides
 import com.cardesk.launcher.ui.pip.PipSurface
 import com.cardesk.launcher.ui.widget.MediaActionIcons
+import kotlin.math.roundToInt
 
 /**
  * 导航页。
@@ -88,11 +89,13 @@ class NavPage(context: Context, private var pal: Palette) : FrameLayout(context)
     private var idealTemp: Int? = null
     private var idealClock = "--:--"
     private var idealDate = ""
+    private var lanDeck: LanDeckHomeView? = null
 
     var onOpenVehicleIdeal: (() -> Unit)? = null
     var onOpenClimateIdeal: (() -> Unit)? = null
     var onOpen360Ideal: (() -> Unit)? = null
     var onEditIdealCards: (() -> Unit)? = null
+    var onLanAction: ((String) -> Unit)? = null
 
     /**
      * 组合卡（音乐卡）的配色 —— **日夜各一套**，但两套各自的规矩不一样。
@@ -678,6 +681,17 @@ class NavPage(context: Context, private var pal: Palette) : FrameLayout(context)
      */
     val musicCardRect: RectF?
         get() {
+            lanDeck?.let { deck ->
+                val v = deck.mediaView
+                if (v.width <= 0 || v.height <= 0) return null
+                val self = IntArray(2)
+                val card = IntArray(2)
+                getLocationOnScreen(self)
+                v.getLocationOnScreen(card)
+                val l = (card[0] - self[0]).toFloat()
+                val t = (card[1] - self[1]).toFloat()
+                return RectF(l, t, l + v.width, t + v.height)
+            }
             if (combinedCard.width <= 0 || combinedCard.height <= 0) return null
             val self = IntArray(2)
             val card = IntArray(2)
@@ -869,16 +883,8 @@ class NavPage(context: Context, private var pal: Palette) : FrameLayout(context)
 
     /** 卡缝宽度：单画 40、双画 24（见 [syncPipState]）。 */
     private fun applyNavGap() {
-        if (isTriHome) {
-            listOf(idealGap1, idealGap2).forEach { g ->
-                val lp = g?.layoutParams as? LinearLayout.LayoutParams ?: return@forEach
-                if (lp.width != TRI_GAP) {
-                    lp.width = TRI_GAP
-                    g.layoutParams = lp
-                }
-            }
-            return
-        }
+        if (isTriHome) return
+
         if (!::navGap.isInitialized) return
         val want = if (dualPip) NAV_COLUMN_GAP_DUAL else NAV_COLUMN_GAP
         val lp = navGap.layoutParams as? LinearLayout.LayoutParams ?: return
@@ -1070,13 +1076,11 @@ class NavPage(context: Context, private var pal: Palette) : FrameLayout(context)
         pal = newPal
         if (isTriHome) {
             mapCard.background = Skin.flat(com.cardesk.launcher.core.Shape.CARD)
-            idealLeft?.palette = newPal
-            idealRight?.palette = newPal
-            applyIdealSettings()
             pip.applyPalette(newPal)
             pipSecondary.applyPalette(newPal)
             applyPipChrome()
             applyPipContentInset(pipFullscreen)
+            syncLanDeck()
             return
         }
         mapCard.background = Skin.flat(com.cardesk.launcher.core.Shape.CARD)
@@ -1151,8 +1155,8 @@ class NavPage(context: Context, private var pal: Palette) : FrameLayout(context)
      * 不会再被底栏压住 112px。
      */
     fun applyPipContentInset(fullscreen: Boolean) {
-        val top = if (fullscreen) 0 else PIP_CONTENT_INSET_TOP
-        val bottom = if (fullscreen) 0 else PIP_CONTENT_INSET_BOTTOM
+        val top = if (fullscreen || isTriHome) 0 else PIP_CONTENT_INSET_TOP
+        val bottom = if (fullscreen || isTriHome) 0 else PIP_CONTENT_INSET_BOTTOM
         pip.contentInsetTop = top
         pip.contentInsetBottom = bottom
         pipSecondary.contentInsetTop = top
@@ -1206,10 +1210,7 @@ class NavPage(context: Context, private var pal: Palette) : FrameLayout(context)
      */
     fun applySidesSwapped(swapped: Boolean) {
         sidesSwapped = swapped
-        if (isTriHome) {
-            applyIdealSettings()
-            return
-        }
+        if (isTriHome) return
         if (::navRow.isInitialized) {
             navRow.layoutDirection = if (PipSides.layoutDirection(swapped) == PipSides.DIR_RTL) {
                 View.LAYOUT_DIRECTION_RTL
@@ -1234,137 +1235,102 @@ class NavPage(context: Context, private var pal: Palette) : FrameLayout(context)
         idealTemp = temp
         idealClock = clock
         idealDate = date
-        idealLeft?.info = info
-        idealLeft?.carModel = carModel
-        idealRight?.info = info
-        idealRight?.city = city
-        idealRight?.sky = sky
-        idealRight?.temp = temp
-        idealRight?.clockText = clock
-        idealRight?.dateText = date
-        idealLeft?.invalidate()
-        idealRight?.invalidate()
+        syncLanDeck()
     }
 
     fun setIdealGuide(guide: DesktopGuide?) {
         if (!isTriHome) return
         idealGuide = guide
-        idealMapOverlay?.guide = guide
+        syncLanDeck()
     }
 
     fun applyIdealSettings() {
         if (!isTriHome) return
-        val left = idealLeft ?: return
-        val right = idealRight ?: return
-        left.showAssist = prefs.flag(IdealHomePrefs.LEFT_ASSIST, true)
-        left.showCar = prefs.flag(IdealHomePrefs.LEFT_CAR, true)
-        left.showControls = prefs.flag(IdealHomePrefs.LEFT_CONTROLS, true)
-        left.showMusic = prefs.flag(IdealHomePrefs.LEFT_MUSIC, true)
-        right.showWeather = prefs.flag(IdealHomePrefs.RIGHT_WEATHER, true)
-        right.showRange = prefs.flag(IdealHomePrefs.RIGHT_RANGE, true)
-        right.showTrip = prefs.flag(IdealHomePrefs.RIGHT_TRIP, true)
-        right.showStatus = prefs.flag(IdealHomePrefs.RIGHT_STATUS, true)
-        val swap = prefs.flag(IdealHomePrefs.SWAP_SIDES, false)
-        val row = navRow
-        if (row.childCount >= 5) {
-            val first = row.getChildAt(0)
-            val last = row.getChildAt(4)
-            val leftFirst = first === left
-            if (swap == leftFirst) {
-                val g1 = row.getChildAt(1)
-                val g2 = row.getChildAt(3)
-                row.removeAllViews()
-                if (swap) {
-                    row.addView(right, LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 0.26f))
-                    row.addView(g1, LinearLayout.LayoutParams(TRI_GAP, LayoutParams.MATCH_PARENT))
-                    row.addView(mapCard, LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 0.48f))
-                    row.addView(g2, LinearLayout.LayoutParams(TRI_GAP, LayoutParams.MATCH_PARENT))
-                    row.addView(left, LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 0.26f))
-                } else {
-                    row.addView(left, LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 0.26f))
-                    row.addView(g1, LinearLayout.LayoutParams(TRI_GAP, LayoutParams.MATCH_PARENT))
-                    row.addView(mapCard, LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 0.48f))
-                    row.addView(g2, LinearLayout.LayoutParams(TRI_GAP, LayoutParams.MATCH_PARENT))
-                    row.addView(right, LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 0.26f))
-                }
-            }
+        syncLanDeck()
+    }
+
+    fun syncLanDeck() {
+        val deck = lanDeck ?: return
+        val info = idealInfo
+        val a = info?.netaAssist
+        val hvac = runCatching { com.cardesk.launcher.vehicle.VehicleController.state }.getOrNull()
+        val assistMode = when {
+            a?.nnpOn == true || (a?.nnpState ?: 0) in 2..3 -> 3
+            a?.pilotOn == true || a?.pilotState == 2 -> 2
+            a?.accOn == true || (a?.accState ?: 0) in 2..7 -> 1
+            else -> 0
         }
-        left.invalidate()
-        right.invalidate()
+        val takeover = a?.nnpState == 4 || a?.pilotState == 3
+        val energy = info?.netaEnergy
+        val range = energy?.totalKm ?: info?.rangeKm?.takeIf { it >= 0 }
+        val outside = idealTemp ?: info?.ambientTemp?.takeIf { it.isFinite() && it in -50f..70f }?.roundToInt()
+        val ambient = runCatching { prefs.ambientEnabled }.getOrDefault(false)
+        val night = pal.night
+        val gear = info?.gear?.trim()?.takeIf { it.isNotEmpty() }?.uppercase() ?: "P"
+        deck.updateState(
+            LanDeckState(
+                night = night,
+                gear = gear,
+                speedKmh = info?.speedKmh ?: 0,
+                speedLimit = com.cardesk.launcher.vehicle.NetaAssist.tsrSpeedLimit(a?.tsrSpeedSign),
+                setSpeed = a?.accSpeedSet?.takeIf { it in 1..199 },
+                gap = a?.accDistanceSet?.takeIf { it in 1..4 },
+                assistMode = assistMode,
+                takeover = takeover,
+                lcaOn = a?.lcaOn == true,
+                alcOn = a?.alcOn == true,
+                rangeKm = range,
+                batteryPct = energy?.batteryPct ?: info?.fuelPercent,
+                fuelPct = energy?.fuelPct ?: info?.fuelPercent,
+                city = idealCity,
+                sky = idealSky,
+                outsideTemp = outside,
+                clock = idealClock,
+                dateText = idealDate,
+                trackTitle = trackTitle,
+                trackArtist = trackArtist,
+                playing = playing,
+                progress = progress,
+                sourceLabel = sourceLabel,
+                artwork = artwork,
+                acOn = hvac?.power == true,
+                auto = hvac?.auto == true,
+                fanLevel = hvac?.fanLevel ?: 0,
+                tempLeft = hvac?.tempDriver ?: 23.5f,
+                tempRight = hvac?.tempPassenger ?: 23.5f,
+                seatHeatDriver = hvac?.seatHeatDriver ?: 0,
+                seatVentDriver = hvac?.seatVentDriver ?: 0,
+                seatMassageDriver = hvac?.seatMassageDriver ?: 0,
+                defrostFront = hvac?.defrostFront == true,
+                trunkOpen = info?.netaTrunkOpen,
+                oilCapLocked = info?.netaOilCapLocked,
+                mirrorFolded = info?.netaMirrorFolded,
+                driveModeLabel = info?.driveModeLabel.orEmpty(),
+                ambientOn = ambient,
+                guide = idealGuide,
+                expandedDrive = deck.expanded,
+                pipReady = pip.hasContent,
+            ),
+        )
     }
 
     private fun buildTriRow() {
-        val row = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            clipChildren = false
-            clipToPadding = false
+        val deck = LanDeckHomeView(context).apply {
+            onAction = { key -> if (key != "expand_done") onLanAction?.invoke(key) }
         }
-        navRow = row
-        val left = IdealLeftCard(context).apply {
-            palette = pal
-            onAssist = { onPipFullscreen?.invoke() }
-            onOpenVehicle = { onOpenVehicleIdeal?.invoke() }
-            onOpenClimate = { onOpenClimateIdeal?.invoke() }
-            onOpen360 = { onOpen360Ideal?.invoke() }
-            onEditCards = { onEditIdealCards?.invoke() }
-            onPlayToggle = { onPlayToggle?.invoke() }
-            onPrev = { onPrev?.invoke() }
-            onNext = { onNext?.invoke() }
-        }
-        val right = IdealRightCard(context).apply {
-            onOpenVehicle = { onOpenVehicleIdeal?.invoke() }
-            onOpenClimate = { onOpenClimateIdeal?.invoke() }
-            onEditCards = { onEditIdealCards?.invoke() }
-        }
-        idealLeft = left
-        idealRight = right
-        idealGap1 = View(context)
-        idealGap2 = View(context)
-        row.addView(left, LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 0.26f))
-        row.addView(idealGap1, LinearLayout.LayoutParams(TRI_GAP, LayoutParams.MATCH_PARENT))
-        row.addView(mapCard, LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 0.48f))
-        row.addView(idealGap2, LinearLayout.LayoutParams(TRI_GAP, LayoutParams.MATCH_PARENT))
-        row.addView(right, LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 0.26f))
-        navGap = idealGap1 as View
-        addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply {
-            leftMargin = NAV_SIDE_MARGIN
-            rightMargin = NAV_SIDE_MARGIN
-            bottomMargin = NAV_ROW_BOTTOM_GAP
-        })
-        mapCard.addView(pip, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        val slot = buildEmptySlot()
-        emptySlot = slot
-        mapCard.addView(slot, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER))
-        slot.visibility = View.GONE
+        lanDeck = deck
+        addView(deck, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        deck.mapSlot.addView(mapCard, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        mapCard.addView(pip, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         pipDots = buildPipDots()
         mapCard.addView(pipDots, dotsParams())
         pipDots.visibility = View.GONE
-        idealMapOverlay = IdealMapOverlay(context).apply {
-            onToggleFullscreen = { onPipFullscreen?.invoke() }
-            guide = idealGuide
-            fullscreen = pipFullscreen
-        }
-        mapCard.addView(idealMapOverlay, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        // Keep the legacy right-slot children initialized but detached for old code paths.
         rightSlot.addView(combinedCard, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         rightSlot.addView(pipSecondary, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         secondaryDots = buildPipDots { this@NavPage.onPipSecondaryPickApp?.invoke() }
         rightSlot.addView(secondaryDots, dotsParams())
         syncCoverBackdropState()
-        syncEmptySlot()
-        applyIdealSettings()
-        idealLeft?.info = idealInfo
-        idealLeft?.carModel = carModel
-        idealLeft?.trackTitle = trackTitle
-        idealLeft?.trackArtist = trackArtist
-        idealLeft?.playing = playing
-        idealLeft?.artwork = artwork
-        idealRight?.info = idealInfo
-        idealRight?.city = idealCity
-        idealRight?.sky = idealSky
-        idealRight?.temp = idealTemp
-        idealRight?.clockText = idealClock
-        idealRight?.dateText = idealDate
+        syncLanDeck()
     }
 
     private fun buildRow() {
@@ -2349,15 +2315,7 @@ class NavPage(context: Context, private var pal: Palette) : FrameLayout(context)
      *
      */
     private fun applyRatio() {
-        if (isTriHome) {
-            (mapCard.layoutParams as? LinearLayout.LayoutParams)?.let {
-                if (it.weight != 0.48f) {
-                    it.weight = 0.48f
-                    mapCard.layoutParams = it
-                }
-            }
-            return
-        }
+        if (isTriHome) return
         val ratio = pipRatio
         (mapCard.layoutParams as? LinearLayout.LayoutParams)?.let {
             it.weight = ratio
@@ -2386,7 +2344,6 @@ class NavPage(context: Context, private var pal: Palette) : FrameLayout(context)
     /** 分隔条显隐与手势开关。 */
     private fun applyPipChrome() {
         if (isTriHome) {
-            idealMapOverlay?.fullscreen = pipFullscreen
             if (::pipDivider.isInitialized) pipDivider.visibility = View.GONE
             if (::navSplit.isInitialized) navSplit.visibility = View.GONE
             return

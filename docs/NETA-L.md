@@ -7,7 +7,7 @@ Windows 工程根目录执行以下命令。需要 JDK 17、Android SDK 35、Bui
     powershell -ExecutionPolicy Bypass -File tools/build_netal.ps1
     powershell -ExecutionPolicy Bypass -File tools/netal-test/run.ps1
 
-安装 app/build/netalFull/CarDesk-NetaL-Desktop-2.0.1.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
+安装 app/build/netalFull/CarDesk-NetaL-Desktop-2.1.0.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
 
 ## 1.8.0 参考 uni-launcher-neta 的特权能力适配
 
@@ -163,6 +163,24 @@ adb -s 10.0.0.2:15555 reboot
 - WiFi 页：开关 WiFi（`OVERRIDE_WIFI_CONFIG/NETWORK_SETTINGS`）、扫描附近网络、已保存网络直接连接/断开、未保存加密网络在弹窗内输入密码后默认 WPA/WPA2 连接，页面底部含个人热点开关；
 - 新增 `ConnectivityController` 统一封装蓝牙 / WiFi 系统服务调用；`privapp-permissions-com.cardesk.netal.xml` 同步补充 `BLUETOOTH_PRIVILEGED`、`NETWORK_SETTINGS`、`OVERRIDE_WIFI_CONFIG`，AndroidManifest 补充 `BLUETOOTH_ADMIN` 等权限；
 - 版本：`1.8.5-netaL`（versionCode `5018`）。车机离线，实车开关与连接效果待上线后复核。
+
+## 2.1.0 岚境 2.0 经典分屏主屏重构（1920×1080）
+
+- 参考 `Lan-Deck-HMI.zip`（1600×900 基准）按 **1.2×** 等比落到哪吒 L **1920×1080** 设计画布，替换旧三竖卡首页；旧场景页不再作为首页上下滑页出现。
+- **日/夜双 Token**：按规范实现 canvas / ink / muted / accent / ok / warn / danger / route 等颜色与卡片透明度、描边、内高光、光晕；顶部状态栏左侧为 P 挡驻车/安全带、灯光、驾驶辅助、电量与续航，右侧为通知/语音/音量/蓝牙/日夜/5G/Wi-Fi/车外温度/时钟。
+- **左侧连续卡（532×746）**：
+  - 上方 `LanDriveCardView`（638 高）：D 挡为 SR 行车场景（限速、车速、挡位、巡航设定、ACC/LCC/NNP 状态、LCA/ALC、蓝色辅助走廊、车道虚线随车速/时间滚动、前车/邻车、跟车档位、LCA/ALC 标签），支持点击道路或右下角展开为 1014 宽（地图同步缩为 556 宽）；P 挡显示大 P、真实车图与 360/后视镜/尾门/油箱盖四个快捷入口；R 挡显示倒车提示。
+  - 下方 `LanMediaCardView`（108 高）：封面、曲名/艺人、播放/暂停、下一首、音源按钮、进度条；真实对接 `MusicController` 与音源菜单。
+- **右侧地图工作区（1038×746）**：保留真实 `PipSurface`（新高德 `com.autonavi.amapautolite` 嵌入），外层 `LanMapOverlayView` 只在按钮/卡片区域消费触摸，其余区域透传给高德：
+  - 导航中：左上深绿转向卡（转向图标、分段距离、道路、红绿灯读秒）、左下玻璃 ETA 卡（剩余时间/里程/到达时间/目的地/全屏）；无导航：左上城市卡「点击搜索目的地」；右上搜索键；右下图层/全屏/搜索工具条。原型的「结束导航」在本车改为「全屏」，因为新高德未提供安全的停止导航接口。
+  - `applyPipContentInset` 在新首页归零，高德画面完整铺满地图区。
+- **双 Dock**：
+  - 左下：主页、360 全景、地图（全屏画中画）、车辆、控制中心（现有快捷车控面板）、应用列表（现有抽屉）。
+  - 右下：后视镜折叠（替换理想专属门锁）、主驾温度 −/+（0.5°C）、A/C 与风量（AUTO/档位）、主驾座椅（加热/通风/按摩标记）、前挡除雾、尾门、油箱盖、氛围灯开关、驾驶模式（显示当前模式）、能量中心（启动原厂 `com.hozonauto.energyflow`）。全部走哪吒 L 现有真实通道，无权限时按既有策略拉起原厂空调/应用。
+  - 原型里的「自动灯光 / 纯电优先 / 公路模式」等理想专属项已替换为本车真实能力；NOA 文案按本车改称 NNP。
+- 主屏启用后，`LauncherView` 在首页隐藏旧 `ShellStatusBar`、`DockBarView`、翻页圆点并禁用双指翻页；新主屏顶部状态栏与双 Dock 自绘在 `LanDeckHomeView`（1920×1080，控件尺寸按基准×1.2）。
+- 代码：`LanDeckStyle.kt`（Token/绘制/图标）、`LanDeckState.kt`、`LanDeckHome.kt`（背景/状态栏/媒体/双 Dock）、`LanDeckDriveMap.kt`（行车卡/地图覆盖层/容器）、`NavPage.syncLanDeck()`、`LauncherView.handleLanAction()`；资源 `assets/lan_car.webp`（白底抠透明，P 挡车图，异步加载）。
+- 验证：Linux 构建通过；Android 13 `neta_auto_33` 1920×1080 模拟器已实测夜间/日间切换、P 挡主屏布局、后视镜快捷动作、应用抽屉打开。D 挡 SR、展开行车卡、新高德真实画中画与真实车控需实车复核。
 
 ## 2.0.1 新高德定位桥接（原厂融合缓存 + gpsinfo NMEA）
 
