@@ -7,7 +7,7 @@ Windows 工程根目录执行以下命令。需要 JDK 17、Android SDK 35、Bui
     powershell -ExecutionPolicy Bypass -File tools/build_netal.ps1
     powershell -ExecutionPolicy Bypass -File tools/netal-test/run.ps1
 
-安装 app/build/netalFull/CarDesk-NetaL-Desktop-1.8.4.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
+安装 app/build/netalFull/CarDesk-NetaL-Desktop-1.8.5.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
 
 ## 1.8.0 参考 uni-launcher-neta 的特权能力适配
 
@@ -155,6 +155,14 @@ adb -s 10.0.0.2:15555 reboot
 - 1.8.4 APK（versionCode `5017`，SHA-256 `7982f82dcee4cc943a70acbb9941725012e76b40725b5b03c4782121b1e94b8f`）已通过 `publish_nas.ps1` 发布到 NAS `releases/cardesk/stable/versions/5017/`；
 - 从本机经 EasyTier 访问 `https://10.0.0.1:9443/healthz`、`/cardesk/stable/update.json` 与 APK 下载均通过 CA 校验，下载文件大小与 SHA-256 与清单一致；
 - 车机端在线更新（1.8.4）待车机上线后实车点击「检查更新」复核。
+
+## 1.8.5 自绘蓝牙 / WiFi 网络控制弹窗
+
+- 状态栏右上角蓝牙、WiFi、热点图标改为打开 CarDesk 自绘「网络与连接」弹窗（`NetworkControlDialog`），不再跳转 `com.hozon.settings` 原厂设置页；
+- 蓝牙页：开关蓝牙（`BLUETOOTH_ADMIN/PRIVILEGED`）、扫描附近设备、查看已配对设备、点击连接/断开（通过 A2DP/HEADSET Profile 反射）、未配对设备点击配对（`createBond`）；
+- WiFi 页：开关 WiFi（`OVERRIDE_WIFI_CONFIG/NETWORK_SETTINGS`）、扫描附近网络、已保存网络直接连接/断开、未保存加密网络在弹窗内输入密码后默认 WPA/WPA2 连接，页面底部含个人热点开关；
+- 新增 `ConnectivityController` 统一封装蓝牙 / WiFi 系统服务调用；`privapp-permissions-com.cardesk.netal.xml` 同步补充 `BLUETOOTH_PRIVILEGED`、`NETWORK_SETTINGS`、`OVERRIDE_WIFI_CONFIG`，AndroidManifest 补充 `BLUETOOTH_ADMIN` 等权限；
+- 版本：`1.8.5-netaL`（versionCode `5018`）。车机离线，实车开关与连接效果待上线后复核。
 
 ## HZEP32 实车适配
 

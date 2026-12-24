@@ -20,7 +20,7 @@
 本仓库在保留原版 CarDesk 全部界面与功能的基础上，增加了**哪吒 L（HZEP32 车机）专用适配构建**：
 
 - 包名：`com.cardesk.netal`，应用名：**CarDesk 哪吒L桌面**，独立安装，可覆盖旧版适配包；原版其他车型构建保持不变。
-- 新版输出：`app/build/netalFull/CarDesk-NetaL-Desktop-1.8.4.apk`（versionCode 5017）
+- 新版输出：`app/build/netalFull/CarDesk-NetaL-Desktop-1.8.5.apk`（versionCode 5018）
 - 构建：`powershell -ExecutionPolicy Bypass -File tools/build_netal.ps1`
 - 属性与通道测试：`powershell -ExecutionPolicy Bypass -File tools/netal-test/run.ps1`
 - 媒体卡片（通知使用权）授权命令：
@@ -44,7 +44,7 @@ adb -s 10.0.0.2:15555 shell cmd notification allow_listener com.cardesk.netal/co
 | 地图导航卡 | 本车没有独立高德 App，且原厂地图 `MainHomeActivity` 没有声明可嵌入；`INTERNAL_SYSTEM_WINDOW` 在本 ROM 是纯 signature 权限，privapp 白名单无法授予。因此导航页地图卡保持「打开原厂地图导航」，单/双画中画仍不可用（hidden API 白名单已装好，但无法绕过 launchDisplayId 的签名权限校验） |
 | 应用抽屉、首页、返回、分屏切页 | 分屏/全屏下均可用；应用可正常启动 |
 | 原厂设置入口 | 优先打开哪吒 L 原厂设置 `com.hozon.settings` |
-| 状态栏电量与连接控制（1.8.3） | 右上角并列显示电量（电池图标 + 百分比）与油量；点击右上角蓝牙 / WiFi / 热点图标打开原厂对应设置页；未连接 WiFi、蓝牙关闭时保留弱色图示作为可点控制入口；设置里新增「显示电量」开关 |
+| 状态栏电量与连接控制（1.8.3） | 右上角并列显示电量（电池图标 + 百分比）与油量；点击右上角蓝牙 / WiFi / 热点图标打开自绘「网络与连接」弹窗（不跳原厂设置页）：蓝牙开关、扫描、配对与连接/断开；WiFi 开关、扫描、保存/密码网络连接与断开；个人热点开关；未连接 WiFi、蓝牙关闭时仍保留弱色可点入口；设置里新增「显示电量」开关 |
 | 全局 Dock 主页键（1.8.3） | 显式拉起 CarDesk `MainActivity` 并切回首页，不再发送隐式 HOME intent，避免被系统默认桌面带到原厂 `com.hozonauto.launcher`；关闭浮层 / 退出画中画全屏同时生效 |
 | 在线更新源切换 NAS（1.8.4） | 更新地址改为 `https://10.0.0.1:9443/cardesk/stable/update.json`（开发版 `preview/update.json`）；App 内置 `assets/nas-ca.crt` 只信任 NAS 私有 CA，下载仍校验长度与 SHA-256；NAS 归档目录 `/vol1/1000/car-nas-workbench/releases/cardesk/`，结构包含 `<channel>/update.json`、`versions/<versionCode>/`、`history.json`；`tools/publish_nas.ps1` 通过 SSH 原子发布，`build_netal.ps1` 构建完成后默认自动推送到 NAS（`-SkipNas` 可跳过） |
 | 特权安装增强（1.8.1 实车验证，1.8.2 扩展副驾屏） | 参考 [uni-launcher-neta](https://github.com/wudishiduomojimo324/uni-launcher-neta) 增加 `/system/priv-app` 安装脚本、privapp 权限白名单与 hidden API 白名单。本机 `INTERNAL_SYSTEM_WINDOW` 为纯 signature，2024 面板拿不到；全局 Dock 改用自带 AccessibilityService 取得 `TYPE_ACCESSIBILITY_OVERLAY(2032)` 窗口 token（层级 31，高于原厂 `Launcher NavBar` 的 24），主驾已实车验证覆盖原厂底栏并响应点击；1.8.2 增加 `INTERACT_ACROSS_USERS` 并把 display 1 token 交给副驾 user 10，同时让副驾 CarDesk 全屏隐藏原厂底栏。另接入空调/座椅 HZ 属性写入与胎压/PM2.5/距保养读取。车机 HZ VHAL 属性表见 [docs/NETA-L.md](docs/NETA-L.md) |

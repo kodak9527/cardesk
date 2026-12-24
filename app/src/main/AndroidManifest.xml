@@ -44,6 +44,12 @@
       车机是 Android 9，用不上，也不白要授权。
     -->
     <uses-permission android:name="android.permission.BLUETOOTH" />
+    <!-- 网络控制弹窗：蓝牙开关 / 配对 / 连接（特权安装下由 privapp 白名单授予 PRIVILEGED） -->
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />
+    <uses-permission android:name="android.permission.BLUETOOTH_PRIVILEGED" />
+    <!-- 网络控制弹窗：WiFi 开关 / 扫描 / 连接（OVERRIDE_WIFI_CONFIG / NETWORK_SETTINGS 由 privapp 白名单授予） -->
+    <uses-permission android:name="android.permission.NETWORK_SETTINGS" />
+    <uses-permission android:name="android.permission.OVERRIDE_WIFI_CONFIG" />
     <!-- 天气子系统（WeatherDesk）：需要定位权限才能取到设备位置做天气查询-->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />

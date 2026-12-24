@@ -1954,15 +1954,14 @@ class LauncherView(context: Context) : FrameLayout(context) {
             onAvatar = { showSettings() }
             // 第九十五轮补丁：「驾驶模式 · xx」胶囊 → 驾驶模式页（以前误绑到空调页）。
             onAssist = { showDriveMode() }
-            onBluetooth = { openSystemSetting("蓝牙", android.provider.Settings.ACTION_BLUETOOTH_SETTINGS) }
-            onWifi = { openSystemSetting("WiFi", android.provider.Settings.ACTION_WIFI_SETTINGS) }
+            onBluetooth = {
+                showNetworkDialog(com.cardesk.launcher.ui.dialogs.NetworkControlDialog.Tab.BLUETOOTH)
+            }
+            onWifi = {
+                showNetworkDialog(com.cardesk.launcher.ui.dialogs.NetworkControlDialog.Tab.WIFI)
+            }
             onHotspot = {
-                openSystemSetting(
-                    "热点",
-                    "android.settings.AP_SETTINGS",
-                    "android.settings.TETHER_SETTINGS",
-                    android.provider.Settings.ACTION_WIFI_SETTINGS,
-                )
+                showNetworkDialog(com.cardesk.launcher.ui.dialogs.NetworkControlDialog.Tab.WIFI)
             }
         }
         content.addView(statusBar, Ui.frame(Design.W.toInt(), Design.H.toInt()))
@@ -3642,30 +3641,21 @@ class LauncherView(context: Context) : FrameLayout(context) {
         }
     }
 
-    /** 从状态栏打开系统/原厂设置页；解析不到就 toast。 */
-    private fun openSystemSetting(label: String, vararg actions: String) {
-        for (action in actions) {
-            val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            val resolved = runCatching {
-                context.packageManager.resolveActivity(intent, 0)
-            }.getOrNull()
-            if (resolved == null) continue
-            if (runCatching { context.startActivity(intent) }.isSuccess) {
-                Logx.event(LogTags.SYS, "状态栏打开${label}设置", "action" to action)
-                return
-            }
-        }
-        val firstAction = actions.firstOrNull() ?: android.provider.Settings.ACTION_SETTINGS
-        val fallback = Intent(firstAction).apply {
-            setClassName("com.hozon.settings", "com.hozon.settings.MainActivity")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        if (runCatching { context.startActivity(fallback) }.isSuccess) {
-            Logx.event(LogTags.SYS, "状态栏打开${label}设置", "action" to "hozon.settings.MainActivity")
+    /** 状态栏右上角蓝牙 / WiFi / 热点图标 → 自绘网络控制弹窗（不跳原厂设置页）。 */
+    private fun showNetworkDialog(tab: com.cardesk.launcher.ui.dialogs.NetworkControlDialog.Tab) {
+        val existing = overlayDialog
+        if (existing is com.cardesk.launcher.ui.dialogs.NetworkControlDialog) {
+            existing.selectTab(tab)
             return
         }
-        Logx.w(LogTags.SYS, "状态栏打开${label}设置失败", "actions" to actions.joinToString(","))
-        toast("打不开${label}设置")
+        val dialog = com.cardesk.launcher.ui.dialogs.NetworkControlDialog(
+            context,
+            resolveDialogPalette(),
+            tab,
+        )
+        dialog.onClose = { closeOverlayDialog(dialog) }
+        showOverlayDialog(dialog)
+        Logx.event(LogTags.SYS, "打开网络与连接弹窗", "tab" to tab.name)
     }
 
     private fun toggleClimate() {
