@@ -94,8 +94,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
          *
          * 翻页用取模循环，不是夹紧。
          */
-        const val PAGE_SCENE = 0
-        const val PAGE_NAV = 1
+        const val PAGE_NAV = 0
+        const val PAGE_SCENE = 1
 
         /** 页面总数（第三十二轮：3 → 2）。 */
         const val PAGE_COUNT = 2
@@ -684,7 +684,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
     /** 最近一次收到的车道线原文。 */
     private var navLanesRaw: String? = null
 
-    private var page = PAGE_SCENE
+    private var page = PAGE_NAV
     /** 画中画是否已被放大到全屏。 */
     private var pipFullscreen = false
     // 右缘竖滑
@@ -1082,7 +1082,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         // 我们桌面每秒轮询一次 —— 有了这个回调，车门一开就显示，不用等下一秒。
         VehicleController.onBodyStateChanged = { refreshBodyState() }
 
-        page = prefs.lastPage.coerceIn(PAGE_SCENE, PAGE_NAV)
+        page = PAGE_NAV
         build()
 
         // 第九十三轮冷启动修复：**天气 / 定时刷新 / 导航引导这些「重活」不在构造函数里做**。
@@ -1391,6 +1391,17 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 com.cardesk.launcher.core.AmapCitySource.requestAreaInfo(context.applicationContext)
             }
         }.onFailure { Logx.w(LogTags.WEATHER, "向高德索要区域信息失败", it) }
+
+        // —— 3) 哪吒 L 原厂定位桥接（新高德默认只读 AOSP gps provider）——
+        if (context.applicationContext.packageName == "com.cardesk.netal") {
+            handler.postDelayed(
+                {
+                    runCatching { com.cardesk.launcher.core.NetaLocationBridge.start(context.applicationContext) }
+                        .onFailure { Logx.w(LogTags.LOCATION, "启动原厂定位桥接失败", it) }
+                },
+                1_500L,
+            )
+        }
     }
 
     // ------------------------------------------------------------------ 画中画承载的闸门（第116轮）
@@ -1537,35 +1548,35 @@ class LauncherView(context: Context) : FrameLayout(context) {
             // 红绿灯读秒按本机单调时钟往下走，所以**每次重画都要重新取一次**。
             // `AmapDesktopGuide.trafficLight()` 内部会按已过去的秒数把读秒减掉。
             val light = navGuideSource?.trafficLight()
-            scenePage.setGuide(
-                com.cardesk.launcher.core.nav.NavGuideModel.build(
-                    icon = guide.icon,
-                    segmentMeters = guide.segmentMeters,
-                    currentRoad = guide.currentRoad,
-                    nextRoad = guide.nextRoad,
-                    remainSeconds = guide.remainSeconds,
-                    remainMeters = guide.remainMeters,
-                    lanesRaw = lanes,
-                    trafficLight = light,
-                ),
+            val model = com.cardesk.launcher.core.nav.NavGuideModel.build(
+                icon = guide.icon,
+                segmentMeters = guide.segmentMeters,
+                currentRoad = guide.currentRoad,
+                nextRoad = guide.nextRoad,
+                remainSeconds = guide.remainSeconds,
+                remainMeters = guide.remainMeters,
+                lanesRaw = lanes,
+                trafficLight = light,
             )
+            scenePage.setGuide(model)
+            navPage.setIdealGuide(model)
             return
         }
         // 第九十九轮：没有导航时，如果高德在巡航（收到了巡航红绿灯帧），
         // 首页也显示一张「巡航卡」：当前道路 + 车道线 + 多方向红绿灯。
         val cruise = navGuideSource?.cruise()
-        scenePage.setGuide(
-            if (cruise == null) {
-                null
-            } else {
-                com.cardesk.launcher.core.nav.NavGuideModel.buildCruise(
-                    icon = cruise.icon,
-                    road = cruise.road,
-                    lanesRaw = cruise.lanes,
-                    lights = cruise.lights,
-                )
-            },
-        )
+        val cruiseModel = if (cruise == null) {
+            null
+        } else {
+            com.cardesk.launcher.core.nav.NavGuideModel.buildCruise(
+                icon = cruise.icon,
+                road = cruise.road,
+                lanesRaw = cruise.lanes,
+                lights = cruise.lights,
+            )
+        }
+        scenePage.setGuide(cruiseModel)
+        navPage.setIdealGuide(cruiseModel)
     }
 
     // --------------------------------------------------------------- 构建 / 换肤
@@ -1851,6 +1862,10 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 }
                 onPipFullscreen = { togglePipFullscreen() }
                 onSplitToggle = { togglePipFullscreen() }
+                onOpenVehicleIdeal = { openVehiclePage() }
+                onOpenClimateIdeal = { toggleClimate() }
+                onOpen360Ideal = { openCam360() }
+                onEditIdealCards = { showIdealCardEdit() }
                 pip.onOpenFullscreen = { pkg -> openAppFullscreen(pkg) }
                 // 副画的降级卡片同样走全屏打开
                 pipSecondary.onOpenFullscreen = { pkg -> openAppFullscreen(pkg) }
@@ -1917,8 +1932,8 @@ class LauncherView(context: Context) : FrameLayout(context) {
         if (preserveNavPage) {
             pageHost.addView(scenePage, 0, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         } else {
-            pageHost.addView(scenePage, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             pageHost.addView(navPage, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            pageHost.addView(scenePage, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         }
 
         // 右侧页面指示器（view_page_dots：3 个点）
@@ -2696,7 +2711,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
             exitPipFullscreen()
             return
         }
-        showPage(PAGE_SCENE)
+        showPage(PAGE_NAV)
     }
 
     /**
@@ -2739,7 +2754,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         if (vehiclePage != null) closeVehiclePage()
         if (settings != null) closeSettings()
         if (climate != null) closeClimate()
-        showPage(PAGE_SCENE)
+        showPage(PAGE_NAV)
     }
 
     /** 创建并接线一个槽位条视图（增强导航栏内 drawBackdrop=false，贴底通栏时 drawBackdrop=true）。 */
@@ -2903,7 +2918,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
             }
             else -> when (slot.actionId) {
                 "back" -> onBack()
-                "home" -> showPage(PAGE_SCENE)
+                "home" -> showPage(PAGE_NAV)
                 "tasks" -> showDrawer()
                 "settings" -> showSettings()
                 "split" -> {
@@ -3314,7 +3329,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         // 切页后自绘状态栏的显隐要跟着变（对标 App 的同步逻辑：导航页隐藏）
         applyDockVisibility()
 
-        val views = arrayOf<View>(scenePage, navPage)
+        val views = arrayOf<View>(navPage, scenePage)
         val gen = ++pageGen
         for (i in pageAnimators.indices) pageAnimators[i]?.cancel()
 
@@ -4227,6 +4242,21 @@ fun toggleCam360() {
     }
 
     /** 打开桌面「快捷车控」卡片自定义编辑面板（19 项一键车控自由勾选与排序）。 */
+    private fun showIdealCardEdit() {
+        if (!::navPage.isInitialized) return
+        val dialog = com.cardesk.launcher.ui.dialogs.IdealCardEditDialog(
+            context,
+            resolveDialogPalette(),
+        )
+        dialog.onChanged = { navPage.applyIdealSettings() }
+        dialog.onEditQuickControls = {
+            closeOverlayDialog(dialog)
+            showSceneQuickControls()
+        }
+        dialog.onClose = { closeOverlayDialog(dialog) }
+        showOverlayDialog(dialog)
+    }
+
     fun showSceneQuickControls() {
         val dialog = com.cardesk.launcher.ui.dialogs.SceneQuickControlsDialog(
             context,
@@ -7229,6 +7259,15 @@ fun toggleCam360() {
         // 车模编号跟着设置走（第三十三轮：**接到第一页胎压卡的自绘图模**上）。
         scenePage.carModel = prefs.carModel
         navPage.carModel = prefs.carModel
+        navPage.applyIdealSettings()
+        navPage.updateIdeal(
+            info = info,
+            city = weatherCity.ifBlank { prefs.weatherCity },
+            sky = weatherSky,
+            temp = weatherTemp ?: info.ambientTemp.takeIf { !it.isNaN() }?.toInt(),
+            clock = java.text.SimpleDateFormat("H:mm", java.util.Locale.CHINA).format(now),
+            date = java.text.SimpleDateFormat("M月d日 EEE", java.util.Locale.CHINA).format(now),
+        )
         // 第155轮：胎压**数值字号**跟着设置走
         // （设置页滑杆 → `prefs.deskTpmsValueSp` → 场景页胎压卡）。
         // 这个滑杆在 `onProgressChanged` 里就会触发 `onApply` → `refresh()`，
@@ -7820,9 +7859,8 @@ fun toggleCam360() {
             closeClimate()
             return true
         }
-        if (page != PAGE_SCENE) {
-            showPage(PAGE_SCENE)
-            return true
+        if (page != PAGE_NAV) {
+            showPage(PAGE_NAV)
         }
         return false
     }

@@ -7,7 +7,7 @@ Windows 工程根目录执行以下命令。需要 JDK 17、Android SDK 35、Bui
     powershell -ExecutionPolicy Bypass -File tools/build_netal.ps1
     powershell -ExecutionPolicy Bypass -File tools/netal-test/run.ps1
 
-安装 app/build/netalFull/CarDesk-NetaL-Desktop-1.9.1.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
+安装 app/build/netalFull/CarDesk-NetaL-Desktop-2.0.1.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
 
 ## 1.8.0 参考 uni-launcher-neta 的特权能力适配
 
@@ -163,6 +163,27 @@ adb -s 10.0.0.2:15555 reboot
 - WiFi 页：开关 WiFi（`OVERRIDE_WIFI_CONFIG/NETWORK_SETTINGS`）、扫描附近网络、已保存网络直接连接/断开、未保存加密网络在弹窗内输入密码后默认 WPA/WPA2 连接，页面底部含个人热点开关；
 - 新增 `ConnectivityController` 统一封装蓝牙 / WiFi 系统服务调用；`privapp-permissions-com.cardesk.netal.xml` 同步补充 `BLUETOOTH_PRIVILEGED`、`NETWORK_SETTINGS`、`OVERRIDE_WIFI_CONFIG`，AndroidManifest 补充 `BLUETOOTH_ADMIN` 等权限；
 - 版本：`1.8.5-netaL`（versionCode `5018`）。车机离线，实车开关与连接效果待上线后复核。
+
+## 2.0.1 新高德定位桥接（原厂融合缓存 + gpsinfo NMEA）
+
+- 新高德 `com.autonavi.amapautolite` 只读 Android `gps` Provider，而哪吒 L 原厂 HMI/高德使用自有融合定位，`LocationManager` 在室内/无 GNSS fix 时没有可用坐标（`last location=null`），新高德于是回落到默认北京。
+- 新增 `NetaLocationBridge`（仅 `com.cardesk.netal` 启用，不在主线程、不 root、不拉起额外进程）：
+  1. **原厂定位缓存**：只读 `com.hozonauto.launcher/shared_prefs/locationInfoStorage.xml`（每 5 秒检查一次，支持 float/long 键值与 JSON 字符串，解析失败/不可读时最多 60 秒记一次日志）；原厂缓存仍新鲜（≤2 分钟）时不打开 NMEA。
+  2. **gpsinfo NMEA 桥**：缓存不可用/停更时后台直读 `sys.gps.pts`（通常 `/dev/pts/0`）的 GGA/RMC，校验 NMEA checksum，仅质量 ≥1 才作为有效 fix；行驶中约 1 秒注入一次，静止 3 秒节流。
+  3. **启动兜底**：以上都不可用时使用 CarDesk 持久化的上次有效坐标（7 天内），把新高德从默认北京拉到真实城市。
+- 注入通道：声明并在 `privapp-permissions-com.cardesk.netal.xml` 加入 `android.permission.INSTALL_LOCATION_PROVIDER`，通过 `LocationManager.addTestProvider(gps)` + `setTestProviderLocation` 写入系统 `gps` Provider，供新高德/其他应用读取。NMEA 高精度 fix 会顺带刷新 CarDesk 持久坐标。
+- 日志：`CarDesk/Location`（启动来源、缓存生效/不可用原因、NMEA 打开/有效 fix、Provider 就绪与注册失败）。注意：新高德需授予 `ACCESS_FINE_LOCATION`/`ACCESS_COARSE_LOCATION`。
+- 单测：`NetaLocationBridgeParsersTest` 覆盖 NMEA GGA/RMC、checksum、无效质量、原厂 XML float/JSON 与 home 干扰项。
+
+## 2.0.0 理想风格三竖卡首页（可编辑、毛玻璃/沉浸光感）
+
+- 哪吒 L 首页改为三张竖向卡片，并设为默认首页（旧场景页保留为第二页）：
+  - **左卡**：智能驾驶（ACC/LCC/NNP、设定车速/车距/限速、LCA/ALC）、挡位、现实车模、空调/车况/360/编辑快捷按钮、音乐迷你播放器。
+  - **中卡**：高德地图画中画（`ActivityView` 嵌入 `com.autonavi.amapautolite`），顶部覆盖玻璃路线条/红绿灯读秒/全屏地图按钮；点击地图顶部区域或「全屏地图」可放大/还原。
+  - **右卡**：定位与天气、大时钟/日期、续航（纯电/燃油+进度条）、自启动行程（里程/时长/平均油耗）、车辆状态（胎压+门窗盖状态），底部「车辆详情 / 空调 / 编辑卡片」。
+- 视觉：深色半透明玻璃底 + 背景模糊 + 顶部内高光 + 青色/蓝色沉浸光晕边缘，统一圆角与霓虹强调色。
+- 可编辑：右卡「编辑卡片」打开 `IdealCardEditDialog`，可分别开关左卡智驾/车模/快捷按钮/音乐、右卡天气时钟/续航/行程/车况，以及左右卡片互换；设置即时生效并持久化。另可进入原「快捷车控内容…」编辑。
+- 版本：`2.0.0-netaL`（versionCode `5025`）。
 
 ## 1.9.1 车窗状态修正
 

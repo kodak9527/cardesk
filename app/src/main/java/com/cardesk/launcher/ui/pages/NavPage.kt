@@ -22,6 +22,8 @@ import com.cardesk.launcher.core.log.LogTags
 import com.cardesk.launcher.core.log.Logx
 import com.cardesk.launcher.core.media.LyricWindow
 import com.cardesk.launcher.core.media.MediaActions
+import com.cardesk.launcher.core.nav.DesktopGuide
+import com.cardesk.launcher.vehicle.VehicleInfo
 import com.cardesk.launcher.ui.Ui
 import com.cardesk.launcher.ui.anim.Motion
 import com.cardesk.launcher.ui.anim.MotionSpec
@@ -72,6 +74,25 @@ class NavPage(context: Context, private var pal: Palette) : FrameLayout(context)
      * 而 Kotlin 的属性初始化按声明顺序走 —— 声明晚了 setter 里就还拿不到。
      */
     private val prefs = Prefs(context)
+
+    private val isTriHome = context.packageName == "com.cardesk.netal"
+    private var idealLeft: IdealLeftCard? = null
+    private var idealRight: IdealRightCard? = null
+    private var idealMapOverlay: IdealMapOverlay? = null
+    private var idealGap1: View? = null
+    private var idealGap2: View? = null
+    private var idealInfo: VehicleInfo? = null
+    private var idealGuide: DesktopGuide? = null
+    private var idealCity = ""
+    private var idealSky = ""
+    private var idealTemp: Int? = null
+    private var idealClock = "--:--"
+    private var idealDate = ""
+
+    var onOpenVehicleIdeal: (() -> Unit)? = null
+    var onOpenClimateIdeal: (() -> Unit)? = null
+    var onOpen360Ideal: (() -> Unit)? = null
+    var onEditIdealCards: (() -> Unit)? = null
 
     /**
      * 组合卡（音乐卡）的配色 —— **日夜各一套**，但两套各自的规矩不一样。
@@ -242,6 +263,7 @@ class NavPage(context: Context, private var pal: Palette) : FrameLayout(context)
             if (field == v) return
             field = v
             if (::titleText.isInitialized) titleText.text = v
+            idealLeft?.trackTitle = v
         }
 
     /** 歌手。 */
@@ -250,6 +272,7 @@ class NavPage(context: Context, private var pal: Palette) : FrameLayout(context)
             if (field == v) return
             field = v
             if (::artistText.isInitialized) artistText.text = v
+            idealLeft?.trackArtist = v
         }
 
     /**
@@ -271,6 +294,7 @@ class NavPage(context: Context, private var pal: Palette) : FrameLayout(context)
             }
             // 背景层是封面做底的唯一入口 —— 换歌时它负责重算模糊图与遮罩强度。
             coverBackdrop.bitmap = v
+            idealLeft?.artwork = v
         }
 
     /**
@@ -401,6 +425,12 @@ class NavPage(context: Context, private var pal: Palette) : FrameLayout(context)
      * （`ScenePage.drawCarTop` → `CarTopGeometryFactory`）。
      */
     var carModel: String = com.cardesk.launcher.core.CarModels.MODEL_03
+        set(v) {
+            val next = com.cardesk.launcher.core.CarModels.normalize(v)
+            if (field == next) return
+            field = next
+            idealLeft?.carModel = next
+        }
 
     /**
      * 歌词窗口（上 [lyricPast] 句 + 当前句 + 下 [lyricFuture] 句）。
@@ -558,6 +588,7 @@ class NavPage(context: Context, private var pal: Palette) : FrameLayout(context)
                 playGlyph.setPlaying(v)
                 Motion.bump(playGlyph)
             }
+            idealLeft?.playing = v
         }
 
     // ------------------------------------------- 收藏 / 播放模式（第一九五轮）
@@ -790,6 +821,7 @@ class NavPage(context: Context, private var pal: Palette) : FrameLayout(context)
             val changed = field != value
             field = value
             applyPipChrome()
+            idealMapOverlay?.fullscreen = value
             // 排障场景：「画中画全屏进不去 / 还原后画面还在最上层」——全屏与还原都要落盘。
             if (changed) {
                 Logx.event(
@@ -837,6 +869,16 @@ class NavPage(context: Context, private var pal: Palette) : FrameLayout(context)
 
     /** 卡缝宽度：单画 40、双画 24（见 [syncPipState]）。 */
     private fun applyNavGap() {
+        if (isTriHome) {
+            listOf(idealGap1, idealGap2).forEach { g ->
+                val lp = g?.layoutParams as? LinearLayout.LayoutParams ?: return@forEach
+                if (lp.width != TRI_GAP) {
+                    lp.width = TRI_GAP
+                    g.layoutParams = lp
+                }
+            }
+            return
+        }
         if (!::navGap.isInitialized) return
         val want = if (dualPip) NAV_COLUMN_GAP_DUAL else NAV_COLUMN_GAP
         val lp = navGap.layoutParams as? LinearLayout.LayoutParams ?: return
@@ -1026,6 +1068,17 @@ class NavPage(context: Context, private var pal: Palette) : FrameLayout(context)
      */
     fun applyTheme(newPal: Palette) {
         pal = newPal
+        if (isTriHome) {
+            mapCard.background = Skin.flat(com.cardesk.launcher.core.Shape.CARD)
+            idealLeft?.palette = newPal
+            idealRight?.palette = newPal
+            applyIdealSettings()
+            pip.applyPalette(newPal)
+            pipSecondary.applyPalette(newPal)
+            applyPipChrome()
+            applyPipContentInset(pipFullscreen)
+            return
+        }
         mapCard.background = Skin.flat(com.cardesk.launcher.core.Shape.CARD)
         applyCardStyle()
 
@@ -1153,6 +1206,10 @@ class NavPage(context: Context, private var pal: Palette) : FrameLayout(context)
      */
     fun applySidesSwapped(swapped: Boolean) {
         sidesSwapped = swapped
+        if (isTriHome) {
+            applyIdealSettings()
+            return
+        }
         if (::navRow.isInitialized) {
             navRow.layoutDirection = if (PipSides.layoutDirection(swapped) == PipSides.DIR_RTL) {
                 View.LAYOUT_DIRECTION_RTL
@@ -1169,7 +1226,152 @@ class NavPage(context: Context, private var pal: Palette) : FrameLayout(context)
     }
 
     // ------------------------------------------------------------- 页面骨架
+    fun updateIdeal(info: VehicleInfo?, city: String, sky: String, temp: Int?, clock: String, date: String) {
+        if (!isTriHome) return
+        idealInfo = info
+        idealCity = city
+        idealSky = sky
+        idealTemp = temp
+        idealClock = clock
+        idealDate = date
+        idealLeft?.info = info
+        idealLeft?.carModel = carModel
+        idealRight?.info = info
+        idealRight?.city = city
+        idealRight?.sky = sky
+        idealRight?.temp = temp
+        idealRight?.clockText = clock
+        idealRight?.dateText = date
+        idealLeft?.invalidate()
+        idealRight?.invalidate()
+    }
+
+    fun setIdealGuide(guide: DesktopGuide?) {
+        if (!isTriHome) return
+        idealGuide = guide
+        idealMapOverlay?.guide = guide
+    }
+
+    fun applyIdealSettings() {
+        if (!isTriHome) return
+        val left = idealLeft ?: return
+        val right = idealRight ?: return
+        left.showAssist = prefs.flag(IdealHomePrefs.LEFT_ASSIST, true)
+        left.showCar = prefs.flag(IdealHomePrefs.LEFT_CAR, true)
+        left.showControls = prefs.flag(IdealHomePrefs.LEFT_CONTROLS, true)
+        left.showMusic = prefs.flag(IdealHomePrefs.LEFT_MUSIC, true)
+        right.showWeather = prefs.flag(IdealHomePrefs.RIGHT_WEATHER, true)
+        right.showRange = prefs.flag(IdealHomePrefs.RIGHT_RANGE, true)
+        right.showTrip = prefs.flag(IdealHomePrefs.RIGHT_TRIP, true)
+        right.showStatus = prefs.flag(IdealHomePrefs.RIGHT_STATUS, true)
+        val swap = prefs.flag(IdealHomePrefs.SWAP_SIDES, false)
+        val row = navRow
+        if (row.childCount >= 5) {
+            val first = row.getChildAt(0)
+            val last = row.getChildAt(4)
+            val leftFirst = first === left
+            if (swap == leftFirst) {
+                val g1 = row.getChildAt(1)
+                val g2 = row.getChildAt(3)
+                row.removeAllViews()
+                if (swap) {
+                    row.addView(right, LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 0.26f))
+                    row.addView(g1, LinearLayout.LayoutParams(TRI_GAP, LayoutParams.MATCH_PARENT))
+                    row.addView(mapCard, LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 0.48f))
+                    row.addView(g2, LinearLayout.LayoutParams(TRI_GAP, LayoutParams.MATCH_PARENT))
+                    row.addView(left, LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 0.26f))
+                } else {
+                    row.addView(left, LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 0.26f))
+                    row.addView(g1, LinearLayout.LayoutParams(TRI_GAP, LayoutParams.MATCH_PARENT))
+                    row.addView(mapCard, LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 0.48f))
+                    row.addView(g2, LinearLayout.LayoutParams(TRI_GAP, LayoutParams.MATCH_PARENT))
+                    row.addView(right, LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 0.26f))
+                }
+            }
+        }
+        left.invalidate()
+        right.invalidate()
+    }
+
+    private fun buildTriRow() {
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            clipChildren = false
+            clipToPadding = false
+        }
+        navRow = row
+        val left = IdealLeftCard(context).apply {
+            palette = pal
+            onAssist = { onPipFullscreen?.invoke() }
+            onOpenVehicle = { onOpenVehicleIdeal?.invoke() }
+            onOpenClimate = { onOpenClimateIdeal?.invoke() }
+            onOpen360 = { onOpen360Ideal?.invoke() }
+            onEditCards = { onEditIdealCards?.invoke() }
+            onPlayToggle = { onPlayToggle?.invoke() }
+            onPrev = { onPrev?.invoke() }
+            onNext = { onNext?.invoke() }
+        }
+        val right = IdealRightCard(context).apply {
+            onOpenVehicle = { onOpenVehicleIdeal?.invoke() }
+            onOpenClimate = { onOpenClimateIdeal?.invoke() }
+            onEditCards = { onEditIdealCards?.invoke() }
+        }
+        idealLeft = left
+        idealRight = right
+        idealGap1 = View(context)
+        idealGap2 = View(context)
+        row.addView(left, LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 0.26f))
+        row.addView(idealGap1, LinearLayout.LayoutParams(TRI_GAP, LayoutParams.MATCH_PARENT))
+        row.addView(mapCard, LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 0.48f))
+        row.addView(idealGap2, LinearLayout.LayoutParams(TRI_GAP, LayoutParams.MATCH_PARENT))
+        row.addView(right, LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 0.26f))
+        navGap = idealGap1 as View
+        addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply {
+            leftMargin = NAV_SIDE_MARGIN
+            rightMargin = NAV_SIDE_MARGIN
+            bottomMargin = NAV_ROW_BOTTOM_GAP
+        })
+        mapCard.addView(pip, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        val slot = buildEmptySlot()
+        emptySlot = slot
+        mapCard.addView(slot, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        slot.visibility = View.GONE
+        pipDots = buildPipDots()
+        mapCard.addView(pipDots, dotsParams())
+        pipDots.visibility = View.GONE
+        idealMapOverlay = IdealMapOverlay(context).apply {
+            onToggleFullscreen = { onPipFullscreen?.invoke() }
+            guide = idealGuide
+            fullscreen = pipFullscreen
+        }
+        mapCard.addView(idealMapOverlay, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        // Keep the legacy right-slot children initialized but detached for old code paths.
+        rightSlot.addView(combinedCard, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        rightSlot.addView(pipSecondary, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        secondaryDots = buildPipDots { this@NavPage.onPipSecondaryPickApp?.invoke() }
+        rightSlot.addView(secondaryDots, dotsParams())
+        syncCoverBackdropState()
+        syncEmptySlot()
+        applyIdealSettings()
+        idealLeft?.info = idealInfo
+        idealLeft?.carModel = carModel
+        idealLeft?.trackTitle = trackTitle
+        idealLeft?.trackArtist = trackArtist
+        idealLeft?.playing = playing
+        idealLeft?.artwork = artwork
+        idealRight?.info = idealInfo
+        idealRight?.city = idealCity
+        idealRight?.sky = idealSky
+        idealRight?.temp = idealTemp
+        idealRight?.clockText = idealClock
+        idealRight?.dateText = idealDate
+    }
+
     private fun buildRow() {
+        if (isTriHome) {
+            buildTriRow()
+            return
+        }
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             clipChildren = false
@@ -2147,6 +2349,15 @@ class NavPage(context: Context, private var pal: Palette) : FrameLayout(context)
      *
      */
     private fun applyRatio() {
+        if (isTriHome) {
+            (mapCard.layoutParams as? LinearLayout.LayoutParams)?.let {
+                if (it.weight != 0.48f) {
+                    it.weight = 0.48f
+                    mapCard.layoutParams = it
+                }
+            }
+            return
+        }
         val ratio = pipRatio
         (mapCard.layoutParams as? LinearLayout.LayoutParams)?.let {
             it.weight = ratio
@@ -2174,6 +2385,12 @@ class NavPage(context: Context, private var pal: Palette) : FrameLayout(context)
 
     /** 分隔条显隐与手势开关。 */
     private fun applyPipChrome() {
+        if (isTriHome) {
+            idealMapOverlay?.fullscreen = pipFullscreen
+            if (::pipDivider.isInitialized) pipDivider.visibility = View.GONE
+            if (::navSplit.isInitialized) navSplit.visibility = View.GONE
+            return
+        }
         if (!::pipDivider.isInitialized) return
         pipDivider.visibility = if (pipFullscreen) View.GONE else View.VISIBLE
         pipDivider.gestureEnabled = !pipFullscreen
@@ -2203,6 +2420,7 @@ class NavPage(context: Context, private var pal: Palette) : FrameLayout(context)
 
     /** 分隔条压在地图卡与右槽之间（:2277-2332）。 */
     private fun placePipDivider() {
+        if (isTriHome) return
         if (width <= 0) return
         val mapWidth = mapCard.width
         // 分隔条卡在「地图卡 ↔ 组合卡」那条缝上：
@@ -2347,6 +2565,9 @@ class NavPage(context: Context, private var pal: Palette) : FrameLayout(context)
 
         /** 双画卡缝（REQ-20261204-02：由 38px 收窄为 14px，把空间让给双画画面）。 */
         const val NAV_COLUMN_GAP_DUAL = 14
+
+        /** 理想式三竖卡页的卡间距（px）。 */
+        const val TRI_GAP = 18
 
         /** 音乐卡宽度 ≥ 这个值用设计板版式（第229轮）。 */
         const val COMBINED_NARROW_W = 460

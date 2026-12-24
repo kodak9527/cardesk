@@ -247,11 +247,19 @@ internal class NetaLGateway(private val context: Context) : VehicleGateway {
 
     fun windowsOpen(): BooleanArray? {
         val values = FloatArray(4)
+        val parts = ArrayList<String>(4)
         for (i in 0 until 4) {
-            val v = number(WINDOW_POS_ID, WINDOW_AREAS[i])?.toFloat() ?: return null
-            if (!v.isFinite() || v < 0f || v > 100.5f) return null
+            val area = WINDOW_AREAS[i]
+            val raw = rawValue(WINDOW_POS_ID, area)
+            parts += "$area=${raw?.let { "${it.javaClass.simpleName}:$it" } ?: "null"}"
+            val v = (raw as? Number)?.toFloat()
+            if (v == null || !v.isFinite() || v < 0f || v > 100.5f) {
+                android.util.Log.d("CarDesk/NetaL", "车窗原始值不完整 ${parts.joinToString(" ")}")
+                return null
+            }
             values[i] = v
         }
+        android.util.Log.d("CarDesk/NetaL", "车窗原始值 ${parts.joinToString(" ")}")
         return BooleanArray(4) { values[it] > 0.5f }
     }
 

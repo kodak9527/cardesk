@@ -53,6 +53,8 @@
     <!-- 天气子系统（WeatherDesk）：需要定位权限才能取到设备位置做天气查询-->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- 哪吒 L 定位桥接：向系统 gps 测试 Provider 注入原厂定位 / NMEA -->
+    <uses-permission android:name="android.permission.INSTALL_LOCATION_PROVIDER" />
     <!--
       氛围灯（第七十轮）：频谱采集要挂在**正在播放的音频会话**上。
 
