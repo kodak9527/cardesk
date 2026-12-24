@@ -1087,6 +1087,11 @@ class ScenePage(context: Context) : View(context) {
             a.trip1DurationMin == b.trip1DurationMin &&
             a.trip1AvgFuel == b.trip1AvgFuel &&
             a.tires.contentEquals(b.tires) &&
+            a.netaEnergy == b.netaEnergy &&
+            a.netaAssist == b.netaAssist &&
+            a.netaMirrorFolded == b.netaMirrorFolded &&
+            a.netaTrunkOpen == b.netaTrunkOpen &&
+            a.netaOilCapLocked == b.netaOilCapLocked &&
             (a.windowsOpen === b.windowsOpen ||
                 (a.windowsOpen != null && b.windowsOpen != null && a.windowsOpen.contentEquals(b.windowsOpen)))
     }
@@ -1211,6 +1216,27 @@ class ScenePage(context: Context) : View(context) {
             invalidate()
         }
     var quickIssOn: Boolean? = null
+        set(value) {
+            if (field == value) return
+            field = value
+            sceneDirty = true
+            invalidate()
+        }
+    var quickMirrorFolded: Boolean? = null
+        set(value) {
+            if (field == value) return
+            field = value
+            sceneDirty = true
+            invalidate()
+        }
+    var quickTrunkOpen: Boolean? = null
+        set(value) {
+            if (field == value) return
+            field = value
+            sceneDirty = true
+            invalidate()
+        }
+    var quickOilCapLocked: Boolean? = null
         set(value) {
             if (field == value) return
             field = value
@@ -1616,6 +1642,7 @@ class ScenePage(context: Context) : View(context) {
         super.onDraw(canvas)
         com.cardesk.launcher.core.StartupTrace.markOnce("draw:scene")
         hits.clear()
+        drawNetaAssistCard(canvas)
         drawGuide(canvas)
         drawWeather(canvas)
         // 天气下面那张「行程数据」卡挪到底部卡片行，这里不再画。
@@ -2903,6 +2930,83 @@ class ScenePage(context: Context) : View(context) {
      * 车道线是 84 张
      * 不能复制，所以这里全部 Canvas 自绘（见 [drawGuideIcon] / [drawLaneGlyph]）。
      */
+    private fun drawNetaAssistCard(canvas: Canvas) {
+        if (context.packageName != "com.cardesk.netal") return
+        val x = left
+        val y = NETA_ASSIST_TOP
+        val w = 620f
+        val h = NETA_ASSIST_H
+        val r = RectF(x, y, x + w, y + h)
+        val pressed = beginPress(canvas, NETA_ASSIST_HIT_KEY, r)
+        canvas.drawRoundRect(r, GLASS_RADIUS, GLASS_RADIUS, Paint(fill).apply { color = Skin.GLASS_STRONG_FILL })
+        canvas.drawRoundRect(r, GLASS_RADIUS, GLASS_RADIUS, Paint(stroke).apply {
+            color = Skin.GLASS_STROKE
+            strokeWidth = 1.4f
+        })
+        if (pressed) canvas.restore()
+        hits[NETA_ASSIST_HIT_KEY] = RectF(r)
+
+        val a = info?.netaAssist
+        text.textAlign = Paint.Align.LEFT
+        text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        text.textSize = 22f
+        text.color = cardTextInk
+        canvas.drawText("智能驾驶", x + 24f, y + 34f, text)
+        text.typeface = Typeface.DEFAULT
+        text.textSize = 16f
+        text.color = Skin.ACCENT
+        text.textAlign = Paint.Align.RIGHT
+        canvas.drawText("打开原厂导航 ›", x + w - 24f, y + 34f, text)
+        text.textAlign = Paint.Align.LEFT
+
+        val primary = when {
+            a == null || !a.hasAny -> "暂无智驾数据"
+            !a.nnpStateLabel().isNullOrBlank() && a.nnpState != 0 -> "NNP · ${a.nnpStateLabel()}"
+            (a.pilotOn == true || (a.pilotState ?: 0) != 0) ->
+                "LCC · ${a.pilotStateLabel() ?: if (a.pilotOn == true) "开启" else "待机"}"
+            a.accOn == true || (a.accState ?: 0) != 0 ->
+                "ACC · ${a.accStateLabel() ?: if (a.accOn == true) "开启" else "待机"}"
+            else -> "辅助驾驶待机"
+        }
+        text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        text.textSize = 32f
+        text.color = if (primary == "暂无智驾数据") Skin.TEXT_DIM else cardTextInk
+        canvas.drawText(fitText(primary, w - 48f), x + 24f, y + 78f, text)
+
+        text.typeface = Typeface.DEFAULT
+        text.textSize = 18f
+        text.color = cardTextInk
+        val speedText = a?.accSpeedSet?.let { "设定 ${it} km/h" } ?: "设定 --"
+        val distText = a?.let { com.cardesk.launcher.vehicle.NetaAssist.accDistanceLabel(it.accDistanceSet) }
+            ?.let { "车距 $it" } ?: "车距 --"
+        val limitText = a?.let { com.cardesk.launcher.vehicle.NetaAssist.tsrSpeedLimit(it.tsrSpeedSign) }
+            ?.let { "限速 $it" } ?: "限速 --"
+        val assistBits = listOfNotNull(
+            speedText,
+            distText,
+            limitText,
+            if (a?.lcaOn == true) "LCA" else null,
+            if (a?.alcOn == true) "ALC" else null,
+        )
+        canvas.drawText(fitText(assistBits.joinToString("  ·  "), w - 48f), x + 24f, y + 112f, text)
+
+        text.textSize = 17f
+        text.color = Skin.TEXT_DIM
+        val routeText = navGuide?.let { g ->
+            "路线 · ${g.road} · ${g.remainKm} km · ${g.remainTime}"
+        } ?: "路线 · 未在导航（点击打开原厂地图导航）"
+        canvas.drawText(fitText(routeText, w - 48f), x + 24f, y + 146f, text)
+    }
+
+    private fun com.cardesk.launcher.vehicle.NetaAssist.nnpStateLabel(): String? =
+        com.cardesk.launcher.vehicle.NetaAssist.nnpStateLabel(nnpState)
+
+    private fun com.cardesk.launcher.vehicle.NetaAssist.pilotStateLabel(): String? =
+        com.cardesk.launcher.vehicle.NetaAssist.pilotStateLabel(pilotState)
+
+    private fun com.cardesk.launcher.vehicle.NetaAssist.accStateLabel(): String? =
+        com.cardesk.launcher.vehicle.NetaAssist.accStateLabel(accState)
+
     private fun drawGuide(canvas: Canvas) {
         val guide = navGuide ?: return
         // 巡航态单独一张窄卡（当前道路 + 车道线 + 多方向红绿灯）。
@@ -2912,7 +3016,7 @@ class ScenePage(context: Context) : View(context) {
         }
         val x = left
         // 状态栏缩到 2/3，内容基线 110 → 73
-        val y = 73f
+        val y = guideTop()
         // 底部「剩余 距离/时间 + 到达时间」字号调大，卡宽从 520 放到 620 以容纳。
         val w = 620f
         val pad = 26f
@@ -3051,6 +3155,9 @@ class ScenePage(context: Context) : View(context) {
         if (navPressed) canvas.restore()
     }
 
+    private fun guideTop(): Float =
+        if (context.packageName == "com.cardesk.netal") NETA_ASSIST_TOP + NETA_ASSIST_H + 14f else 73f
+
     /**
      * 巡航卡。
      *
@@ -3065,7 +3172,7 @@ class ScenePage(context: Context) : View(context) {
      */
     private fun drawCruiseGuide(canvas: Canvas, guide: DesktopGuide) {
         val x = left
-        val y = 73f
+        val y = guideTop()
         val w = 520f
         val pad = 26f
         val headerTop = y + pad
@@ -4743,6 +4850,21 @@ class ScenePage(context: Context) : View(context) {
                 activeColor = Skin.ACCENT
                 label = "车载热点"
             }
+            com.cardesk.launcher.core.SceneQuickControls.MIRROR_FOLD -> {
+                active = quickMirrorFolded == true
+                activeColor = Skin.ACCENT
+                label = if (quickMirrorFolded == true) "后视镜折叠" else "后视镜展开"
+            }
+            com.cardesk.launcher.core.SceneQuickControls.TRUNK_OPEN -> {
+                active = quickTrunkOpen == true
+                activeColor = Skin.WARN
+                label = if (quickTrunkOpen == true) "后备箱开" else "后备箱关"
+            }
+            com.cardesk.launcher.core.SceneQuickControls.OIL_CAP_LOCK -> {
+                active = quickOilCapLocked == false
+                activeColor = Skin.ACCENT
+                label = if (quickOilCapLocked == false) "油箱锁已开" else "油箱锁"
+            }
             else -> {
                 active = false
                 activeColor = Skin.ACCENT
@@ -4917,6 +5039,52 @@ class ScenePage(context: Context) : View(context) {
                 val r2 = 14f * s
                 canvas.drawArc(RectF(cx - r1, cy + 6f * s - r1, cx + r1, cy + 6f * s + r1), 215f, 110f, false, stroke)
                 canvas.drawArc(RectF(cx - r2, cy + 6f * s - r2, cx + r2, cy + 6f * s + r2), 215f, 110f, false, stroke)
+            }
+            com.cardesk.launcher.core.SceneQuickControls.MIRROR_FOLD -> {
+                // 后视镜轮廓 + 折叠箭头
+                val p = Path().apply {
+                    moveTo(cx - 16f * s, cy - 2f * s)
+                    lineTo(cx - 16f * s, cy - 10f * s)
+                    lineTo(cx - 2f * s, cy - 7f * s)
+                    lineTo(cx - 2f * s, cy + 4f * s)
+                    lineTo(cx - 14f * s, cy + 3f * s)
+                    close()
+                }
+                canvas.drawPath(p, stroke)
+                canvas.drawLine(cx + 2f * s, cy + 4f * s, cx + 8f * s, cy + 4f * s, stroke)
+                if (active) {
+                    canvas.drawLine(cx + 14f * s, cy + 4f * s, cx + 14f * s, cy - 15f * s, stroke)
+                    canvas.drawLine(cx + 9f * s, cy - 10f * s, cx + 14f * s, cy - 15f * s, stroke)
+                    canvas.drawLine(cx + 19f * s, cy - 10f * s, cx + 14f * s, cy - 15f * s, stroke)
+                } else {
+                    canvas.drawLine(cx + 14f * s, cy - 15f * s, cx + 14f * s, cy + 4f * s, stroke)
+                    canvas.drawLine(cx + 9f * s, cy - 1f * s, cx + 14f * s, cy + 4f * s, stroke)
+                    canvas.drawLine(cx + 19f * s, cy - 1f * s, cx + 14f * s, cy + 4f * s, stroke)
+                }
+            }
+            com.cardesk.launcher.core.SceneQuickControls.TRUNK_OPEN -> {
+                // 车尾 / 尾门轮廓 + 开启箭头
+                canvas.drawRoundRect(RectF(cx - 16f * s, cy - 9f * s, cx + 16f * s, cy + 8f * s), 4f * s, 4f * s, stroke)
+                canvas.drawLine(cx - 10f * s, cy - 9f * s, cx - 5f * s, cy - 15f * s, stroke)
+                canvas.drawLine(cx - 5f * s, cy - 15f * s, cx + 8f * s, cy - 15f * s, stroke)
+                canvas.drawLine(cx + 8f * s, cy - 15f * s, cx + 13f * s, cy - 9f * s, stroke)
+                canvas.drawLine(cx, cy + 13f * s, cx, cy - 2f * s, stroke)
+                if (active) {
+                    canvas.drawLine(cx - 4f * s, cy + 2f * s, cx, cy - 2f * s, stroke)
+                    canvas.drawLine(cx + 4f * s, cy + 2f * s, cx, cy - 2f * s, stroke)
+                } else {
+                    canvas.drawLine(cx - 4f * s, cy + 6f * s, cx, cy + 10f * s, stroke)
+                    canvas.drawLine(cx + 4f * s, cy + 6f * s, cx, cy + 10f * s, stroke)
+                }
+            }
+            com.cardesk.launcher.core.SceneQuickControls.OIL_CAP_LOCK -> {
+                // 油箱盖 + 锁
+                canvas.drawRoundRect(RectF(cx - 16f * s, cy - 9f * s, cx + 2f * s, cy + 10f * s), 4f * s, 4f * s, stroke)
+                canvas.drawLine(cx - 12f * s, cy - 3f * s, cx - 2f * s, cy - 3f * s, stroke)
+                canvas.drawLine(cx - 12f * s, cy + 3f * s, cx - 2f * s, cy + 3f * s, stroke)
+                val lr = 5.5f * s
+                canvas.drawArc(RectF(cx + 6f * s - lr, cy - 11f * s, cx + 6f * s + lr, cy - 11f * s + lr * 2f), 180f, 180f, false, stroke)
+                canvas.drawRoundRect(RectF(cx + 6f * s - 7f * s, cy - 5f * s, cx + 6f * s + 7f * s, cy + 9f * s), 2f * s, 2f * s, stroke)
             }
         }
         stroke.strokeCap = Paint.Cap.BUTT
@@ -6748,6 +6916,15 @@ class ScenePage(context: Context) : View(context) {
                 return
             }
         }
+        // 哪吒 L 智驾 / 路线卡
+        hits[NETA_ASSIST_HIT_KEY]?.let { r ->
+            if (r.contains(x, y)) {
+                Logx.event(LogTags.SCENE, "智驾卡片点击", "x" to x, "y" to y)
+                onOpenNav?.invoke()
+                performClick()
+                return
+            }
+        }
         // 导航引导卡
         hits["nav"]?.let { r ->
             if (r.contains(x, y)) {
@@ -7159,6 +7336,11 @@ class ScenePage(context: Context) : View(context) {
          * 卡片区：`1080 - 166（bottomMargin） - 150（cardH） = 764`。
          */
         const val LYRIC_BOTTOM_CARD_TOP = 764f
+
+        /** 哪吒 L 左上角「智能驾驶 / 路线」卡片几何。 */
+        const val NETA_ASSIST_TOP = 73f
+        const val NETA_ASSIST_H = 176f
+        const val NETA_ASSIST_HIT_KEY = "netaAssistCard"
 
         // -------------------------------------------------- 音乐卡进度环 / 封面光晕
 

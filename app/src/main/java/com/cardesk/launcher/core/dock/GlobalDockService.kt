@@ -225,6 +225,12 @@ class GlobalDockService : Service() {
             if (slotBar != null) bindSlotBarMedia()
             // 第204轮：前台切到沉浸型 App 时让位（每 tick 判一次，getRunningTasks 很便宜）
             refreshImmersiveForeground()
+            // 哪吒 L：其它应用（含原厂设置/地图/空调）前台时也强制全屏，避免恢复原厂左右分屏。
+            runCatching {
+                if (android.os.Process.myUid() / 100000 == 0) {
+                    com.cardesk.launcher.core.NetaFullscreenEnforcer.tick(this@GlobalDockService, foregroundPackage())
+                }
+            }.onFailure { Logx.w(LogTags.DOCK, "全局全屏强制 tick 失败", it) }
             // 空调状态平时靠 [hvacObserver] 推，但服务可能比 VehicleController
             // 先起来（开机广播先于桌面），那一次 observer 还没注册上 —— 低频再拉一遍兜底。
             if (tick % HVAC_REFRESH_TICKS == 0) bindHvac()

@@ -20,7 +20,7 @@
 本仓库在保留原版 CarDesk 全部界面与功能的基础上，增加了**哪吒 L（HZEP32 车机）专用适配构建**：
 
 - 包名：`com.cardesk.netal`，应用名：**CarDesk 哪吒L桌面**，独立安装，可覆盖旧版适配包；原版其他车型构建保持不变。
-- 新版输出：`app/build/netalFull/CarDesk-NetaL-Desktop-1.8.5.apk`（versionCode 5018）
+- 新版输出：`app/build/netalFull/CarDesk-NetaL-Desktop-1.8.6.apk`（versionCode 5019）
 - 构建：`powershell -ExecutionPolicy Bypass -File tools/build_netal.ps1`
 - 属性与通道测试：`powershell -ExecutionPolicy Bypass -File tools/netal-test/run.ps1`
 - 媒体卡片（通知使用权）授权命令：
@@ -34,7 +34,9 @@ adb -s 10.0.0.2:15555 shell cmd notification allow_listener com.cardesk.netal/co
 | 能力 | 状态 |
 | --- | --- |
 | 原版界面与功能 | 保留原项目 `MainActivity` / `LauncherView` / 全部页面与设置（场景页、导航组合页、应用抽屉、车辆页、设置面板等） |
-| 全屏桌面 | 使用原厂 `WindowManager.LayoutParams.splitState` 分屏协议（`2`=全屏、`0`=分屏），隐藏原厂左侧栏和底部状态栏，真正铺满 1920×1080；点「退出全屏」恢复右侧分屏 |
+| 全屏桌面 | 使用原厂 `WindowManager.LayoutParams.splitState` 分屏协议，哪吒 L 始终强制全屏（不再提供退出全屏）：离开 CarDesk 或打开原厂设置/地图/空调等其它界面时，由 `NetaFullscreenEnforcer` 调用 ROM 私有 `service call activity 221` 对外部前台应用强制全屏，避免恢复原厂左右分屏 |
+| 智能驾驶 / 路线卡（1.8.6） | 首页左上角新增智驾卡片：读取 HZ VHAL 的 ACC/ACC 状态/设定车速/跟车距离、TSR 限速识别、LCA/ALC 开关、LCC/NNP 状态；路线信息接入现有导航引导数据，未导航时点击卡片可打开原厂地图导航 |
+| 快捷车控扩展（1.8.6） | 「快捷车控」卡片新增「后视镜折叠」「后备箱」「油箱锁」三个槽位，直接写入 HZ 属性（`HZ_MIRROR_EXPEN_ON` / `HZ_REAR_DOOR_ON` / `HZ_OIL_CAP_LOCK_ON`）并读取真实状态，可在快捷车控编辑面板中勾选 |
 | 分屏模式 | 原厂左栏 + CarDesk 右侧区域（1314×984），顶部车况栏显示增程油/电/续航/总里程；保留原厂底部状态栏 |
 | 副驾屏（display 1 / user 10） | 1.8.2：副驾 CarDesk 按全屏布局隐藏原厂 `BottomCarSystemBar`；GlobalDockService 改为在 display 1 创建窗口；主驾 user 0 的 AccessibilityService 同时取得 display 1 的 2032 token，经签名权限保护的跨用户广播交给 user 10，覆盖副驾屏原厂底栏 |
 | 增程双能源 | 特权安装后直接读取 HZ VHAL 属性（电量、油量、纯电续航、燃油续航、总里程），并以已授权的 `DUMP` 只读通道兜底；综合续航为油电相加，缺失项显示未知 |

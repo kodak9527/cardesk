@@ -7,7 +7,7 @@ Windows 工程根目录执行以下命令。需要 JDK 17、Android SDK 35、Bui
     powershell -ExecutionPolicy Bypass -File tools/build_netal.ps1
     powershell -ExecutionPolicy Bypass -File tools/netal-test/run.ps1
 
-安装 app/build/netalFull/CarDesk-NetaL-Desktop-1.8.5.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
+安装 app/build/netalFull/CarDesk-NetaL-Desktop-1.8.6.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
 
 ## 1.8.0 参考 uni-launcher-neta 的特权能力适配
 
@@ -163,6 +163,13 @@ adb -s 10.0.0.2:15555 reboot
 - WiFi 页：开关 WiFi（`OVERRIDE_WIFI_CONFIG/NETWORK_SETTINGS`）、扫描附近网络、已保存网络直接连接/断开、未保存加密网络在弹窗内输入密码后默认 WPA/WPA2 连接，页面底部含个人热点开关；
 - 新增 `ConnectivityController` 统一封装蓝牙 / WiFi 系统服务调用；`privapp-permissions-com.cardesk.netal.xml` 同步补充 `BLUETOOTH_PRIVILEGED`、`NETWORK_SETTINGS`、`OVERRIDE_WIFI_CONFIG`，AndroidManifest 补充 `BLUETOOTH_ADMIN` 等权限；
 - 版本：`1.8.5-netaL`（versionCode `5018`）。车机离线，实车开关与连接效果待上线后复核。
+
+## 1.8.6 全局强制全屏、智驾/路线卡片与快捷车控扩展
+
+- **全局强制全屏**：`MainActivity` 在离开桌面时不再把 `splitState` 写回 0；新增 `NetaFullscreenEnforcer` 定时（约每 4 秒）对主驾前台包名调用 ROM 私有 `service call activity 221 s16 <pkg> i32 1 i32 0 i32 0`，并在 `LauncherView` 启动外部/原厂页面前预置全屏，确保即使进入原厂设置、地图、空调等界面也保持全屏，不恢复原厂左右分屏；同时隐藏哪吒 L 的「退出全屏」按钮。
+- **左上角「智能驾驶 / 路线」卡片**：新增 `NetaAssist` 数据模型与卡片绘制，读取 HZ 只读属性：ACC 开关/状态/设定车速/车距、TSR 限速标志、LCA/ALC 状态、LDW、NNP/PILOT/LCC 状态；路线行复用现有导航引导数据，没有导航时点击卡片打开导航页/原厂地图。
+- **快捷车控新增 3 项**：`SceneQuickControls` 增加 `MIRROR_FOLD`（后视镜折叠，`HZ_MIRROR_EXPEN_ON 0x21400543`）、`TRUNK_OPEN`（后备箱，`HZ_REAR_DOOR_ON 0x21400558`）、`OIL_CAP_LOCK`（油箱锁，`HZ_OIL_CAP_LOCK_ON 0x21400648`）；`NetaLGateway` 增加对应读写方法，卡片显示真实状态并支持在快捷车控配置面板中勾选。
+- 版本：`1.8.6-netaL`（versionCode `5019`），已推送到 `origin/main` 并发布到 NAS/GitHub Release。
 
 ## HZEP32 实车适配
 

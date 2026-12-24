@@ -2078,6 +2078,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
             return
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        preForceFullscreen(pkg)
         runCatching { context.startActivity(intent) }
             .onFailure { toast("无法打开" + (label ?: pkg)) }
     }
@@ -3570,6 +3571,17 @@ class LauncherView(context: Context) : FrameLayout(context) {
         VehicleController.gateway is com.cardesk.launcher.vehicle.NetaLGateway
     }.getOrDefault(false)
 
+    /** 哪吒 L：启动外部/原厂界面前先预置全屏，避免短暂露出原厂左右分屏。 */
+    private fun preForceFullscreen(pkg: String) {
+        if (!isNetaVehicle() || pkg.isBlank()) return
+        runCatching {
+            com.cardesk.launcher.core.NetaFullscreenEnforcer.forcePackageAsync(
+                context.applicationContext,
+                pkg,
+            )
+        }
+    }
+
     /** 哪吒 L 以 /system/priv-app 特权应用安装并拿到 INTERNAL_SYSTEM_WINDOW 后才允许原版画中画。 */
     private fun hasNetaSystemPrivilege(): Boolean =
         context.packageName == "com.cardesk.netal" &&
@@ -3601,6 +3613,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 putExtra("sourceType", 2)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
+            preForceFullscreen("com.hozonauto.panoramic.avm")
             context.startActivity(intent)
             Logx.event(LogTags.CAM360, "哪吒 L：启动原厂 360 影像")
             true
@@ -3631,6 +3644,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
                 )
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
+            preForceFullscreen("com.hozonauto.launcher")
             context.startActivity(intent)
             Logx.event(LogTags.NAV_UI, "哪吒 L：打开原厂地图导航")
             true
@@ -4010,6 +4024,7 @@ fun toggleCam360() {
         }
         for (pkg in packages) {
             val intent = context.packageManager.getLaunchIntentForPackage(pkg) ?: continue
+            preForceFullscreen(pkg)
             val launched = runCatching {
                 context.startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
                 true
@@ -4133,8 +4148,9 @@ fun toggleCam360() {
                 Logx.w(LogTags.DOCK, "快捷应用没有启动入口", "pkg" to pkg)
                 return
             }
+            preForceFullscreen(pkg)
             context.startActivity(intent)
-            Logx.event(LogTags.DOCK, "快捷应用启动", "pkg" to pkg)
+            Logx.event(LogTags.DOCK, "启动应用成功", "pkg" to pkg)
         }.onFailure {
             Logx.w(LogTags.DOCK, "快捷应用启动失败", it, "pkg" to pkg)
             toast("无法启动该应用")
@@ -4323,6 +4339,57 @@ fun toggleCam360() {
                         scenePage.quickHotspotOn = com.cardesk.launcher.core.HotspotController.isEnablingOrEnabled(context)
                     }
                     toast(res.message)
+                }
+            }
+            com.cardesk.launcher.core.SceneQuickControls.MIRROR_FOLD -> {
+                val gw = runCatching {
+                    VehicleController.gateway as? com.cardesk.launcher.vehicle.NetaLGateway
+                }.getOrNull()
+                if (gw == null) {
+                    toast("当前车型不支持后视镜折叠")
+                    return
+                }
+                val target = lastVehicleInfo?.netaMirrorFolded != true
+                val ok = gw.setMirrorFolded(target)
+                if (ok) {
+                    if (::scenePage.isInitialized) scenePage.quickMirrorFolded = target
+                    toast(if (target) "后视镜已折叠" else "后视镜已展开")
+                } else {
+                    toast("后视镜控制失败：${gw.lastError() ?: "通道不可用"}")
+                }
+            }
+            com.cardesk.launcher.core.SceneQuickControls.TRUNK_OPEN -> {
+                val gw = runCatching {
+                    VehicleController.gateway as? com.cardesk.launcher.vehicle.NetaLGateway
+                }.getOrNull()
+                if (gw == null) {
+                    toast("当前车型不支持尾门控制")
+                    return
+                }
+                val target = lastVehicleInfo?.netaTrunkOpen != true
+                val ok = gw.setTrunkOpen(target)
+                if (ok) {
+                    if (::scenePage.isInitialized) scenePage.quickTrunkOpen = target
+                    toast(if (target) "已发送后备箱开启" else "已发送后备箱关闭")
+                } else {
+                    toast("后备箱控制失败：${gw.lastError() ?: "通道不可用"}")
+                }
+            }
+            com.cardesk.launcher.core.SceneQuickControls.OIL_CAP_LOCK -> {
+                val gw = runCatching {
+                    VehicleController.gateway as? com.cardesk.launcher.vehicle.NetaLGateway
+                }.getOrNull()
+                if (gw == null) {
+                    toast("当前车型不支持油箱锁控制")
+                    return
+                }
+                val targetLocked = !(lastVehicleInfo?.netaOilCapLocked ?: true)
+                val ok = gw.setOilCapLocked(targetLocked)
+                if (ok) {
+                    if (::scenePage.isInitialized) scenePage.quickOilCapLocked = targetLocked
+                    toast(if (targetLocked) "油箱锁已闭锁" else "油箱锁已解锁")
+                } else {
+                    toast("油箱锁控制失败：${gw.lastError() ?: "通道不可用"}")
                 }
             }
         }
@@ -7115,6 +7182,11 @@ fun toggleCam360() {
         statusBar.fuelPercent = info.fuelPercent ?: ShellStatusBar.FUEL_UNKNOWN_VALUE
         statusBar.batteryVisible = info.netaEnergy != null || isNetaVehicle()
         statusBar.batteryPercent = info.netaEnergy?.batteryPct ?: ShellStatusBar.BATTERY_UNKNOWN_VALUE
+        if (::scenePage.isInitialized) {
+            scenePage.quickMirrorFolded = info.netaMirrorFolded
+            scenePage.quickTrunkOpen = info.netaTrunkOpen
+            scenePage.quickOilCapLocked = info.netaOilCapLocked
+        }
         lastVehicleInfo = info
         scenePage.quickCam360On = VehicleController.is360On
         scenePage.quickAmbientOn = prefs.ambientEnabled
@@ -7275,6 +7347,11 @@ fun toggleCam360() {
     /** 由 MainActivity 在分屏协议切换成功后调用。 */
     fun setNetaFullscreenUi(fullscreen: Boolean) {
         val btn = netaFullscreenExit ?: return
+        // 哪吒 L 不再提供「退出全屏」入口：始终全屏，不恢复原厂左右分屏。
+        if (context.packageName == "com.cardesk.netal") {
+            btn.visibility = GONE
+            return
+        }
         btn.visibility = if (fullscreen) VISIBLE else GONE
         if (fullscreen) positionNetaFullscreenExit(btn)
     }

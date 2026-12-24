@@ -31,11 +31,14 @@ object SceneQuickControls {
     const val DEFROST_REAR = "defrost_rear"
     const val HVAC_SYNC = "hvac_sync"
 
-    // —— 车身与视野（4 项）——
+    // —— 车身与视野（7 项）——
     const val CAM_360 = "cam_360"
     const val WINDOWS_CLOSE = "windows_close"
     const val WINDOWS_OPEN = "windows_open"
     const val ISS_TOGGLE = "iss_toggle"
+    const val MIRROR_FOLD = "mirror_fold"
+    const val TRUNK_OPEN = "trunk_open"
+    const val OIL_CAP_LOCK = "oil_cap_lock"
 
     // —— 驾驶与座舱（3 项）——
     const val DRIVE_MODE_CYCLE = "drive_mode_cycle"
@@ -57,7 +60,7 @@ object SceneQuickControls {
         val hasLevels: Boolean = false,
     )
 
-    /** 全车目前支持的一键车控清单（共 19 项，均已打通真实车控通道）。 */
+    /** 全车目前支持的一键车控清单（共 22 项，均已打通真实车控通道）。 */
     val ALL: List<ControlDef> = listOf(
         // 座椅舒适
         ControlDef(SEAT_HEAT_DRIVER, "主驾加热", "三档循环切换", Category.SEAT, hasLevels = true),
@@ -78,6 +81,9 @@ object SceneQuickControls {
         ControlDef(WINDOWS_CLOSE, "一键关窗", "四扇车窗全关", Category.BODY),
         ControlDef(WINDOWS_OPEN, "一键透气", "四扇车窗半开", Category.BODY),
         ControlDef(ISS_TOGGLE, "自动启停", "切换发动机启停", Category.BODY),
+        ControlDef(MIRROR_FOLD, "后视镜折叠", "展开/折叠外后视镜", Category.BODY),
+        ControlDef(TRUNK_OPEN, "后备箱", "开启/关闭尾门", Category.BODY),
+        ControlDef(OIL_CAP_LOCK, "油箱锁", "解锁/闭锁加油口盖", Category.BODY),
         // 驾驶与座舱
         ControlDef(DRIVE_MODE_CYCLE, "驾驶模式", "按顺序循环切换", Category.CABIN),
         ControlDef(AMBIENT_TOGGLE, "氛围灯", "音乐氛围灯开关", Category.CABIN),

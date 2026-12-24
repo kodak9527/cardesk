@@ -839,9 +839,11 @@ class MainActivity : Activity() {
      */
     override fun onStop() {
         Logx.i(LogTags.APP, "onStop")
-        // 哪吒 L：离开桌面（Home / 打开其他应用 / 息屏）时收回全屏请求，
-        // 让原厂分屏服务恢复左右布局，下次回到 CarDesk 仍从分屏开始。
-        if (netaFullscreen) setNetaSplitState(0)
+        // 哪吒 L 需求：不再回到原厂左右分屏。离开桌面时保持 splitState=2，
+        // 其它应用由 NetaFullscreenEnforcer 继续强制全屏；非哪吒包保持旧行为。
+        if (netaFullscreen && applicationContext.packageName != "com.cardesk.netal") {
+            setNetaSplitState(0)
+        }
         HomeForeground.isOnScreen = false
         // 退到后台立刻失活：用户在导航/音乐里按键仍归它们，桌面绝不抢键。
         MediaKeyRuntime.onHidden(this)
@@ -859,19 +861,18 @@ class MainActivity : Activity() {
         // 哪吒 L：用户选择过全屏桌面后，每次回到 CarDesk 自动恢复全屏（不依赖默认 HOME）。
         // 副驾屏（display 1）没有原厂 splitState 分屏协议，始终按全屏布局。
         if (applicationContext.packageName == "com.cardesk.netal" && !netaFullscreen &&
-            !isSecondaryDisplay() &&
-            runCatching {
-                com.cardesk.launcher.core.Prefs(applicationContext).flag("neta_fullscreen_enabled", false)
-            }.getOrDefault(false)
+            !isSecondaryDisplay()
         ) {
             window.decorView.post {
-                if (!isFinishing && !isDestroyed && !netaFullscreen &&
-                    runCatching {
-                        com.cardesk.launcher.core.Prefs(applicationContext).flag("neta_fullscreen_enabled", false)
-                    }.getOrDefault(false)
-                ) {
+                if (!isFinishing && !isDestroyed && !netaFullscreen) {
                     setNetaSplitState(2)
                 }
+            }
+            runCatching {
+                com.cardesk.launcher.core.NetaFullscreenEnforcer.forcePackageAsync(
+                    applicationContext,
+                    applicationContext.packageName,
+                )
             }
         }
         // 从系统「通知使用权」页返回时再判一次：授权成功就不该再跳
@@ -972,10 +973,12 @@ class MainActivity : Activity() {
 
     /** 供 LauncherView 的「进入全屏 / 退出全屏」按钮调用；记住用户选择的全屏模式。 */
     fun setNetaFullscreen(fullscreen: Boolean) {
+        // 哪吒 L 强制始终全屏：不再允许退回左右分屏。
+        val target = if (applicationContext.packageName == "com.cardesk.netal") true else fullscreen
         runCatching {
-            com.cardesk.launcher.core.Prefs(applicationContext).setFlag("neta_fullscreen_enabled", fullscreen)
+            com.cardesk.launcher.core.Prefs(applicationContext).setFlag("neta_fullscreen_enabled", target)
         }
-        setNetaSplitState(if (fullscreen) 2 else 0)
+        setNetaSplitState(if (target) 2 else 0)
     }
 
     private fun setNetaSplitState(state: Int) {

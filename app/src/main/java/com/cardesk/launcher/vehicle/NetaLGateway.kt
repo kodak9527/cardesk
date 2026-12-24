@@ -23,9 +23,73 @@ internal class NetaLGateway(private val context: Context) : VehicleGateway {
         private set
     @Volatile private var lastEnergy: NetaEnergy? = null
     @Volatile private var sampledAt = -60000L
+    @Volatile private var lastAssist: NetaAssist? = null
+    @Volatile private var assistAt = -60000L
     fun energy(): NetaEnergy? = lastEnergy?.takeIf {
         android.os.SystemClock.elapsedRealtime() - sampledAt < 35000
     }
+    fun assist(): NetaAssist? = lastAssist?.takeIf {
+        android.os.SystemClock.elapsedRealtime() - assistAt < 6000
+    }
+
+    private fun optBool(id: Int): Boolean? =
+        number(id)?.toInt()?.takeIf { it in 0..1 }?.let { it == 1 }
+
+    private fun optInt(id: Int, range: IntRange): Int? =
+        number(id)?.toInt()?.takeIf { it in range }
+
+    private fun pollAssist() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - assistAt < 4000) return
+        val state = NetaAssist(
+            accOn = optBool(557844651),
+            accState = optInt(557844528, 0..7),
+            accSpeedSet = optInt(557844534, 1..200),
+            accDistanceSet = optInt(557844537, 1..4),
+            tsrOn = optBool(557844499),
+            tsrSpeedSign = optInt(557844500, 0..20),
+            lcaOn = optBool(557844517),
+            lcaState = optInt(557844519, 0..20),
+            alcOn = optBool(557844523),
+            alcState = optInt(557844527, 0..20),
+            ldwWarnState = optInt(557844483, 0..20),
+            nnpOn = optBool(557844546),
+            nnpState = optInt(557844548, 0..6),
+            pilotOn = optBool(557844696),
+            pilotState = optInt(557844724, 0..5),
+            hpaOn = optBool(557845551),
+            hpaGuideOn = optBool(557848578),
+        )
+        lastAssist = state
+        assistAt = now
+    }
+
+    fun mirrorFolded(): Boolean? =
+        number(557843779)?.toInt()?.takeIf { it in 0..1 }?.let { it == 1 }
+
+    fun trunkOpen(): Boolean? {
+        val status = number(557843868)?.toInt()
+        if (status != null) {
+            return when (status) {
+                2, 3 -> true
+                0, 1 -> false
+                else -> null
+            }
+        }
+        return number(557843800)?.toInt()?.takeIf { it in 0..1 }?.let { it == 1 }
+    }
+
+    fun oilCapLocked(): Boolean? =
+        number(557844040)?.toInt()?.takeIf { it in 0..1 }?.let { it == 1 }
+
+    fun setMirrorFolded(folded: Boolean): Boolean =
+        writeRaw(557843779, 0, if (folded) 1 else 0)
+
+    fun setTrunkOpen(open: Boolean): Boolean =
+        writeRaw(557843800, 0, if (open) 1 else 0)
+
+    fun setOilCapLocked(locked: Boolean): Boolean =
+        writeRaw(557844040, 0, if (locked) 1 else 0)
 
     private fun pollEnergy() {
         val now = android.os.SystemClock.elapsedRealtime()
@@ -99,6 +163,7 @@ internal class NetaLGateway(private val context: Context) : VehicleGateway {
                     }
                 }
                 pollEnergy()
+                pollAssist()
                 readings = Readings(speed(), android.os.SystemClock.elapsedRealtime())
                 val snapshot = readAll()
                 snapshot.forEach { (f,v) -> listeners.forEach { it(f,H.ZONE_DRIVER,v) } }
@@ -246,11 +311,14 @@ internal class NetaLGateway(private val context: Context) : VehicleGateway {
 
     private fun write(f: Int, zone: Int, value: Number): Boolean {
         val prop = properties[f] ?: return false
+        return writeRaw(prop, area(f, zone), value)
+    }
+
+    private fun writeRaw(prop: Int, a: Int, value: Number): Boolean {
         if (!isConnected()) return false
         return runCatching {
-            val a = area(f,zone)
-            // 必须优先走 CarPropertyManager.setIntProperty/setFloatProperty（参考 uni-launcher-neta）；
-            // Android 11 的 ICarProperty.setProperty 签名带回调 listener，旧的一参数反射会抛
+            // 必须优先用 CarPropertyManager.setIntProperty/setFloatProperty（参考 uni-launcher-neta）；
+            // Android 11 的 ICarProperty.setProperty 签名带回回调 listener，旧的一参数反射会抛
             // NoSuchMethodException。CarPropertyManager 不可用时再按两参数 AIDL 兜底。
             val m = runCatching { CarProperties.manager() }.getOrNull()
             if (m != null) {

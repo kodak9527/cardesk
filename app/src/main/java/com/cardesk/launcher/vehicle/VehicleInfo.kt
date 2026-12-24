@@ -119,6 +119,14 @@ data class VehicleInfo(
     /** 行程1 平均油耗（L/100km）；读不到为 null。 */
     val trip1AvgFuel: Double? = null,
     val netaEnergy: NetaEnergy? = null,
+    /** 哪吒 L 智驾 / ADAS / TSR 状态（HZ VHAL 只读）。 */
+    val netaAssist: NetaAssist? = null,
+    /** 哪吒 L 外后视镜是否折叠（HZ_MIRROR_EXPEN_ON：0 展开 / 1 折叠）。 */
+    val netaMirrorFolded: Boolean? = null,
+    /** 哪吒 L 尾门是否开启。 */
+    val netaTrunkOpen: Boolean? = null,
+    /** 哪吒 L 油箱盖是否闭锁。 */
+    val netaOilCapLocked: Boolean? = null,
 )
 
 /**
@@ -253,6 +261,10 @@ fun currentVehicleInfo(): VehicleInfo {
             val odometer = neta?.odometer() ?: odoSensor ?: odoProperty ?: -1
             VehicleInfo(
                 netaEnergy = neta?.energy(),
+                netaAssist = neta?.assist(),
+                netaMirrorFolded = neta?.mirrorFolded(),
+                netaTrunkOpen = neta?.trunkOpen(),
+                netaOilCapLocked = neta?.oilCapLocked(),
                 rangeKm = if (neta != null) neta.rangeKm() ?: -1 else range,
                 odometerKm = odometer,
                 gear = if (neta != null) neta.gear()?.toString() ?: "—" else "P",
