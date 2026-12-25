@@ -1,11 +1,14 @@
 package com.cardesk.launcher.core.dock
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
 import android.content.ComponentName
 import android.content.Context
 import android.hardware.display.DisplayManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import android.view.Display
@@ -92,6 +95,22 @@ class NetaDockAccessibilityService : AccessibilityService() {
         fun performBack(): Boolean {
             val svc = instance ?: return false
             return runCatching { svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) }.getOrDefault(false)
+        }
+
+        fun isConnected(): Boolean = instance != null
+
+        /** 通过无障碍手势向指定显示屏注入触摸（Android 11 无 InputForwarder 时的画中画触摸通路）。 */
+        fun dispatchGesture(
+            gesture: GestureDescription,
+            callback: AccessibilityService.GestureResultCallback? = null,
+        ): Boolean {
+            val svc = instance ?: return false
+            return runCatching {
+                svc.dispatchGesture(gesture, callback, Handler(Looper.getMainLooper()))
+            }.getOrElse {
+                Log.w(TAG, "无障碍手势派发失败", it)
+                false
+            }
         }
 
         private val overlayTokens = ConcurrentHashMap<Int, IBinder>()

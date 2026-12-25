@@ -401,7 +401,7 @@ class VehiclePage(context: Context, private val pal: Palette) : FrameLayout(cont
         val entries = listOf(
             Triple(0, "空调控制", "打开空调调整页"),
             Triple(1, "360 环影", "厂商 AVM 画面"),
-            Triple(2, "原厂设置", "原厂设置包存在时"),
+            Triple(2, "设置", "桌面、车控与系统设置"),
         )
         for ((i, entry) in entries.withIndex()) {
             val (type, title, sub) = entry

@@ -7,7 +7,7 @@ Windows 工程根目录执行以下命令。需要 JDK 17、Android SDK 35、Bui
     powershell -ExecutionPolicy Bypass -File tools/build_netal.ps1
     powershell -ExecutionPolicy Bypass -File tools/netal-test/run.ps1
 
-安装 app/build/netalFull/CarDesk-NetaL-Desktop-2.1.8.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
+安装 app/build/netalFull/CarDesk-NetaL-Desktop-2.1.10.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
 
 ## 1.8.0 参考 uni-launcher-neta 的特权能力适配
 
@@ -163,6 +163,15 @@ adb -s 10.0.0.2:15555 reboot
 - WiFi 页：开关 WiFi（`OVERRIDE_WIFI_CONFIG/NETWORK_SETTINGS`）、扫描附近网络、已保存网络直接连接/断开、未保存加密网络在弹窗内输入密码后默认 WPA/WPA2 连接，页面底部含个人热点开关；
 - 新增 `ConnectivityController` 统一封装蓝牙 / WiFi 系统服务调用；`privapp-permissions-com.cardesk.netal.xml` 同步补充 `BLUETOOTH_PRIVILEGED`、`NETWORK_SETTINGS`、`OVERRIDE_WIFI_CONFIG`，AndroidManifest 补充 `BLUETOOTH_ADMIN` 等权限；
 - 版本：`1.8.5-netaL`（versionCode `5018`）。车机离线，实车开关与连接效果待上线后复核。
+
+## 2.1.10 画中画无障碍手势触摸 + 原厂底栏隐藏 + 岚境全局换肤/能量中心
+
+- **画中画触摸恢复**：Android 11 无 `InputManager.createInputForwarder`，且 `INJECT_EVENTS/MONITOR_INPUT` 为纯 signature 不可授权。`neta_dock_accessibility.xml` 开启 `canPerformGestures="true"`，`NetaDockAccessibilityService` 增加 `dispatchGesture` 通路；`PipMirrorHost` 收集画中画触摸，单指点击在抬手时派发 `GestureDescription`（`setDisplayId` 指向虚拟屏），拖动/双指缩放抬手时按轨迹派发。实车验证点击高德地图「+」缩放生效（50 米→25 米）；露营模式下高德自带界面的按钮/缩放同样恢复可点。
+- **路线回退**：撤销 2.1.9 试验的 LAYER 路线，哪吒 L 固定走 `PipMirrorHost` 镜像路线；2.1.9 LAYER 在透明窗口下地图区黑屏，已废弃。
+- **隐藏原厂 Launcher NavBar**：冷启动后原厂分屏服务可能残留 `splitState=2`，直接写 2 不触发 `onSplitChanged`；`MainActivity.onResume` 在进程首次恢复时先写 0 再写 2（250ms），并在 1.2s 后再补一次 2，实车重启后 CarDesk 满屏 1920×1080、原厂底部 90px 状态栏不再出现。
+- **岚境全局 Token**：新增 `LanPalettes`，哪吒 L 包把 `resolveBasePalette()` 切到岚境 2.0 蓝白/深蓝 Token，车况页、空调页、设置页、抽屉与所有弹窗统一变为蓝色强调与岚境卡片色；`ClimatePage` 主副驾温环改用 `pal.accent` / `pal.accentLight`。
+- **能量中心替换原厂应用**：新增 `LanEnergyPage`（电池/燃油续航进度、综合续航、能量流图、本次行程/总里程/平均油耗/12V 电瓶/冷却液保养），Dock「能量中心」与车辆页入口改为打开自绘页；车辆页「原厂设置」入口改名「设置」并改开 CarDesk 设置页；360 环影仍走原厂 AVM 画面。
+- 版本：`2.1.10-netaL`（versionCode `5037`）。
 
 ## 2.1.8 顶栏连接状态颜色语义 + 无线充电状态标识
 
@@ -433,5 +442,5 @@ adb -s 10.0.0.2:15555 shell pm enable com.aispeech.lyra.view
 ## 1.7.3 应用名与 APK 命名
 
 - 哪吒 L 专用构建的应用显示名改为 **CarDesk 哪吒L桌面**（`tools/build_netal.ps1` 生成 Manifest 时替换 label，不改动原版资源共享的 `strings.xml`）。
-- APK 输出文件改为 `app/build/netalFull/CarDesk-NetaL-Desktop-<版本>.apk`，当前为 `CarDesk-NetaL-Desktop-1.7.3.apk`；版本号 `1.7.3-netaL`（versionCode 5035）。
+- APK 输出文件改为 `app/build/netalFull/CarDesk-NetaL-Desktop-<版本>.apk`，当前为 `CarDesk-NetaL-Desktop-2.1.10.apk`；版本号 `2.1.10-netaL`（versionCode 5037）。
 - README 顶部补充哪吒 L 适配版说明、构建命令、截图与已知限制；截图存放于 `docs/neta-l/`。

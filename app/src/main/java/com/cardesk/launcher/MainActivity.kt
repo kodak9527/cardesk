@@ -866,14 +866,24 @@ class MainActivity : Activity() {
         hideSystemUi()
         // 哪吒 L：用户选择过全屏桌面后，每次回到 CarDesk 自动恢复全屏（不依赖默认 HOME）。
         // 副驾屏（display 1）没有原厂 splitState 分屏协议，始终按全屏布局。
-        if (applicationContext.packageName == "com.cardesk.netal" && !netaFullscreen &&
-            !isSecondaryDisplay()
-        ) {
+        if (applicationContext.packageName == "com.cardesk.netal" && !isSecondaryDisplay()) {
+            val firstInProcess = !netaSplitToggled
+            netaSplitToggled = true
+            val reapply = Runnable {
+                if (!isFinishing && !isDestroyed) setNetaSplitState(2)
+            }
             window.decorView.post {
-                if (!isFinishing && !isDestroyed && !netaFullscreen) {
-                    setNetaSplitState(2)
+                if (isFinishing || isDestroyed) return@post
+                if (firstInProcess) {
+                    // 冷启动后原厂分屏服务可能已残留 splitState=2，直接写 2 不触发
+                    // onSplitChanged；先写 0 再写 2，强制一次 0→2 过渡来隐藏 Launcher NavBar。
+                    setNetaSplitState(0)
+                    window.decorView.postDelayed(reapply, 250L)
+                } else {
+                    reapply.run()
                 }
             }
+            window.decorView.postDelayed(reapply, 1200L)
             runCatching {
                 com.cardesk.launcher.core.NetaFullscreenEnforcer.forcePackageAsync(
                     applicationContext,
@@ -967,6 +977,7 @@ class MainActivity : Activity() {
      * 2=SPLIT_SELF，1=SPLIT_OFF，0=SPLIT_ON（仅白名单包可触发回分屏）。
      */
     private var netaFullscreen = false
+    private var netaSplitToggled = false
 
     private fun applyNetaSplitStateFromIntent(intent: Intent?) {
         if (applicationContext.packageName != "com.cardesk.netal") return

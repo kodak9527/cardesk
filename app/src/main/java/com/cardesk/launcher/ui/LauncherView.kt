@@ -605,6 +605,9 @@ class LauncherView(context: Context) : FrameLayout(context) {
     /** 车辆页（画板 05 / n04）；null = 没打开。 */
     private var vehiclePage: com.cardesk.launcher.ui.pages.VehiclePage? = null
 
+    /** 岚境能量中心页（替代原厂能量流应用）。 */
+    private var energyPage: com.cardesk.launcher.ui.pages.LanEnergyPage? = null
+
     /** 最近一次的车况快照（面板打开时先用它，避免等下一轮 ticker）。 */
     private var lastVehicleInfo: com.cardesk.launcher.vehicle.VehicleInfo? = null
 
@@ -1008,7 +1011,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         if (context.packageName == "com.cardesk.netal") {
             netaStrip = NetaStrip(
                 context,
-                { launchQuickApp("com.hozonauto.energyflow") },
+                { openEnergyPage() },
                 { (context as? MainActivity)?.setNetaFullscreen(true) },
             ).also { addView(it, LayoutParams(-1, 0)) }
             netaFullscreenExit = android.widget.TextView(context).apply {
@@ -2705,6 +2708,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         if (dockReorderOverlay != null) exitDockReorderMode()
         if (drawerShowing()) closeDrawer()
         if (recentTasksPage != null) closeRecents()
+        if (energyPage != null) closeEnergyPage()
         if (vehiclePage != null) closeVehiclePage()
         if (settings != null) closeSettings()
         if (climate != null) closeClimate()
@@ -2752,6 +2756,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
         if (dockReorderOverlay != null) exitDockReorderMode()
         if (drawerShowing()) closeDrawer()
         if (recentTasksPage != null) closeRecents()
+        if (energyPage != null) closeEnergyPage()
         if (vehiclePage != null) closeVehiclePage()
         if (settings != null) closeSettings()
         if (climate != null) closeClimate()
@@ -3000,7 +3005,13 @@ class LauncherView(context: Context) : FrameLayout(context) {
     /** 主题基础配色（日夜 + 自定义强调色，不含桌面卡片颜色与各区域透明度）。 */
     private fun resolveBasePalette(): Palette {
         val night = forcedNight ?: resolveNight()
-        val base = if (night) Palettes.night else Palettes.day
+        val base = if (context.applicationContext.packageName == "com.cardesk.netal") {
+            com.cardesk.launcher.core.LanPalettes.forNeta(night)
+        } else if (night) {
+            Palettes.night
+        } else {
+            Palettes.day
+        }
         val accent = prefs.accentColor
         return if (accent == 0) base else base.copy(
             accent = accent,
@@ -3316,6 +3327,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
             "fullscreen" to pipFullscreen,
         )
         closeClimate()
+        closeEnergyPage()
         closeVehiclePage()
         if (sourceMenu.isOpen) sourceMenu.hide()
         val old = page
@@ -3998,8 +4010,35 @@ fun toggleCam360() {
      *
      * 插在状态栏**之前**：画板里状态栏与 Dock 都可见。
      */
+    private fun openEnergyPage() {
+        if (energyPage != null) return
+        if (vehiclePage != null) closeVehiclePage()
+        val info = lastVehicleInfo
+            ?: runCatching {
+                com.cardesk.launcher.vehicle.VehicleSignalSampler.ensureSnapshot()
+            }.getOrNull()
+            ?: return
+        val page = com.cardesk.launcher.ui.pages.LanEnergyPage(context, pal)
+        page.onClose = { closeEnergyPage() }
+        page.onOpenVehicle = {
+            closeEnergyPage()
+            openVehiclePage()
+        }
+        page.bind(info)
+        content.addView(page, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        energyPage = page
+        Logx.event(LogTags.SCENE, "打开岚境能量中心")
+    }
+
+    private fun closeEnergyPage() {
+        val page = energyPage ?: return
+        energyPage = null
+        content.removeView(page)
+    }
+
     private fun openVehiclePage() {
         if (vehiclePage != null) return
+        if (energyPage != null) closeEnergyPage()
         val info = lastVehicleInfo
             ?: runCatching {
                 com.cardesk.launcher.vehicle.VehicleSignalSampler.ensureSnapshot()
@@ -4019,7 +4058,7 @@ fun toggleCam360() {
         }
         page.onOpenOem = {
             closeVehiclePage()
-            openNativeSettings()
+            showSettings()
         }
         page.bind(info)
         val index = if (::statusBar.isInitialized) content.indexOfChild(statusBar) else content.childCount
@@ -4249,7 +4288,7 @@ fun toggleCam360() {
             "lights", "assist" -> openVehiclePage()
             "energy" -> {
                 if (context.applicationContext.packageName == "com.cardesk.netal") {
-                    launchQuickApp("com.hozonauto.energyflow")
+                    openEnergyPage()
                 } else {
                     openVehiclePage()
                 }
@@ -7351,6 +7390,7 @@ fun toggleCam360() {
             it.carModel = prefs.carModel
             it.bind(info)
         }
+        energyPage?.bind(info)
         // 第136轮：车门 / 盖未关 → 桌面弹窗提示（全关自动关、可手动关）。
         syncDoorAlert(info)
         // 引导卡每秒重算一次 —— 红绿灯读秒要按秒往下走，
@@ -7943,6 +7983,10 @@ fun toggleCam360() {
         }
         if (dockReorderOverlay != null) {
             exitDockReorderMode()
+            return true
+        }
+        if (energyPage != null) {
+            closeEnergyPage()
             return true
         }
         if (vehiclePage != null) {

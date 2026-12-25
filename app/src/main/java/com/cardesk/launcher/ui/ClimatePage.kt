@@ -231,7 +231,7 @@ class ClimatePage(context: Context, private val pal: Palette) : FrameLayout(cont
         val zone = if (driver) HvacIds.ZONE_DRIVER else HvacIds.ZONE_PASSENGER
         val dial = ClimateDial(context).apply {
             palette = this@ClimatePage.pal
-            ringColor = if (driver) RING_DRIVER else RING_PASSENGER
+            ringColor = if (driver) pal.accent else pal.accentLight
             caption = if (driver) "主驾" else "副驾"
             onDelta = { delta -> VehicleController.stepTemp(zone, delta) }
             // 拖动结束回抛**绝对温度**，这里换算成增量（0.2℃ 死区，避免抬手时抖一下又发一条）

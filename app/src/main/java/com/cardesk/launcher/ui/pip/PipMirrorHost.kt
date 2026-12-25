@@ -1,18 +1,25 @@
 package com.cardesk.launcher.ui.pip
 
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
 import android.content.Context
 import android.content.Intent
+import android.graphics.Path
+import android.graphics.PointF
 import android.graphics.SurfaceTexture
 import android.hardware.display.DisplayManager
+import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.TextureView
+import android.view.ViewConfiguration
+import com.cardesk.launcher.core.VirtualDisplayIdResolver
+import com.cardesk.launcher.core.dock.NetaDockAccessibilityService
 import com.cardesk.launcher.core.log.LogTags
 import com.cardesk.launcher.core.log.Logx
-import com.cardesk.launcher.core.VirtualDisplayIdResolver
 
 /**
  * 画中画的「窗口内渲染」宿主（第226轮）。
@@ -86,6 +93,14 @@ class PipMirrorHost(private val context: Context) {
      * 这是 API 28 上把触摸送进虚拟屏的正规做法。
      */
     private var inputForwarder: Any? = null
+
+    private val touchPaths = LinkedHashMap<Int, MutableList<PointF>>()
+    private var touchDownTime = 0L
+    private var touchLastTime = 0L
+    private var touchDown0 = PointF()
+    private var touchMaxMove = 0f
+    private var touchMaxPointers = 0
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.coerceAtLeast(10)
 
     /** 上一次 `VirtualDisplay` 的尺寸（用来去重重复的 resize）。 */
     private var lastVirtualW = 0
@@ -424,32 +439,172 @@ class PipMirrorHost(private val context: Context) {
      * @return true = 事件已转发（消费掉，别让桌面再处理）
      */
     private fun forwardTouch(event: MotionEvent): Boolean {
-        val forwarder = inputForwarder ?: return false
         val id = displayId ?: return false
         // 别让桌面的横滑（切页）把画中画里的手势抢走。
         // （`requestDisallowInterceptTouchEvent` 会**逐级向上**传递，
         //   所以从承载面的直接父容器起手就够。）
         (view.parent as? android.view.ViewGroup)?.requestDisallowInterceptTouchEvent(true)
-        val out = rescale(event)
-        val raw = invokeReflective(
-            forwarder,
-            "forwardEvent",
-            listOf(out),
-        ) { p -> p.isAssignableFrom(MotionEvent::class.java) }
-        if (out !== event) out.recycle()
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            Logx.i(
-                LogTags.NAV_UI,
-                "画中画触摸转发",
-                "display" to id,
-                "x" to event.x,
-                "y" to event.y,
-                "ok" to (raw != null),
-            )
+        val forwarder = inputForwarder
+        if (forwarder != null) {
+            val out = rescale(event)
+            val raw = invokeReflective(
+                forwarder,
+                "forwardEvent",
+                listOf(out),
+            ) { p -> p.isAssignableFrom(MotionEvent::class.java) }
+            if (out !== event) out.recycle()
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                Logx.i(
+                    LogTags.NAV_UI,
+                    "画中画触摸转发",
+                    "display" to id,
+                    "x" to event.x,
+                    "y" to event.y,
+                    "ok" to (raw != null),
+                )
+            }
+            return true
         }
-        // 事件已经交给虚拟屏 ⇒ **消费掉**。
-        // 不消费的话，事件会继续冒泡到桌面 → 桌面横滑（切页）把画中画里的手势抢走。
+        return collectGestureTouch(event, id)
+    }
+
+    private fun collectGestureTouch(event: MotionEvent, id: Int): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                resetTouchSession()
+                touchDownTime = event.eventTime
+                touchLastTime = event.eventTime
+                touchDown0 = PointF(event.x, event.y)
+                touchMaxPointers = 1
+                touchPaths[event.getPointerId(0)] = mutableListOf(PointF(event.x, event.y))
+                Logx.i(
+                    LogTags.NAV_UI,
+                    "画中画触摸转发",
+                    "display" to id,
+                    "x" to event.x,
+                    "y" to event.y,
+                    "ok" to NetaDockAccessibilityService.isConnected(),
+                )
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                val idx = event.actionIndex
+                val pid = event.getPointerId(idx)
+                touchMaxPointers = maxOf(touchMaxPointers, event.pointerCount)
+                touchPaths.getOrPut(pid) { mutableListOf() }.add(PointF(event.getX(idx), event.getY(idx)))
+                touchLastTime = event.eventTime
+            }
+            MotionEvent.ACTION_MOVE -> {
+                touchLastTime = event.eventTime
+                for (i in 0 until event.pointerCount) {
+                    val pid = event.getPointerId(i)
+                    val x = event.getX(i)
+                    val y = event.getY(i)
+                    val list = touchPaths.getOrPut(pid) { mutableListOf() }
+                    val last = list.lastOrNull()
+                    if (last == null || kotlin.math.hypot((x - last.x).toDouble(), (y - last.y).toDouble()) >= 1.5) {
+                        list.add(PointF(x, y))
+                    }
+                }
+                val dx = event.x - touchDown0.x
+                val dy = event.y - touchDown0.y
+                touchMaxMove = maxOf(touchMaxMove, kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat())
+            }
+            MotionEvent.ACTION_POINTER_UP -> {
+                val idx = event.actionIndex
+                val pid = event.getPointerId(idx)
+                touchPaths.getOrPut(pid) { mutableListOf() }.add(PointF(event.getX(idx), event.getY(idx)))
+                touchLastTime = event.eventTime
+            }
+            MotionEvent.ACTION_UP -> {
+                val idx = event.actionIndex
+                val pid = event.getPointerId(idx)
+                touchPaths.getOrPut(pid) { mutableListOf() }.add(PointF(event.getX(idx), event.getY(idx)))
+                touchLastTime = event.eventTime
+                dispatchTouchGesture(id)
+                resetTouchSession()
+            }
+            MotionEvent.ACTION_CANCEL -> resetTouchSession()
+        }
         return true
+    }
+
+    private fun resetTouchSession() {
+        touchPaths.clear()
+        touchDownTime = 0L
+        touchLastTime = 0L
+        touchMaxMove = 0f
+        touchMaxPointers = 0
+    }
+
+    private fun dispatchTouchGesture(id: Int) {
+        val activePaths = touchPaths.filterValues { it.isNotEmpty() }
+        if (activePaths.isEmpty()) return
+        if (!NetaDockAccessibilityService.isConnected()) {
+            Logx.w(LogTags.NAV_UI, "画中画触摸手势未派发：无障碍服务未连接", "display" to id)
+            return
+        }
+        val dw = virtualWidth().takeIf { it > 0 } ?: view.width
+        val dh = virtualHeight().takeIf { it > 0 } ?: view.height
+        val sx = if (view.width > 0) dw.toFloat() / view.width else 1f
+        val sy = if (view.height > 0) dh.toFloat() / view.height else 1f
+        val elapsed = (touchLastTime - touchDownTime).coerceAtLeast(0L)
+        val single = activePaths.size == 1 && touchMaxPointers <= 1
+        if (single && touchMaxMove <= touchSlop && elapsed <= 700L) {
+            val p = activePaths.values.first().last()
+            val path = Path()
+            path.moveTo(p.x * sx, p.y * sy)
+            val stroke = GestureDescription.StrokeDescription(path, 0L, 70L)
+            val builder = GestureDescription.Builder().addStroke(stroke)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) builder.setDisplayId(id)
+            val ok = NetaDockAccessibilityService.dispatchGesture(
+                builder.build(),
+                object : AccessibilityService.GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) {
+                        Logx.d(LogTags.NAV_UI, "画中画点击手势完成", "display" to id)
+                    }
+                    override fun onCancelled(gestureDescription: GestureDescription?) {
+                        Logx.w(LogTags.NAV_UI, "画中画点击手势被取消", "display" to id)
+                    }
+                },
+            )
+            Logx.i(LogTags.NAV_UI, "画中画点击手势", "display" to id, "x" to p.x, "y" to p.y, "ok" to ok)
+            return
+        }
+        val duration = elapsed.coerceIn(80L, 1200L)
+        val builder = GestureDescription.Builder()
+        activePaths.values.forEach { pts ->
+            val path = Path()
+            val first = pts.first()
+            path.moveTo(first.x * sx, first.y * sy)
+            if (pts.size == 1) {
+                path.lineTo(first.x * sx + 0.5f, first.y * sy)
+            } else {
+                for (i in 1 until pts.size) {
+                    path.lineTo(pts[i].x * sx, pts[i].y * sy)
+                }
+            }
+            builder.addStroke(GestureDescription.StrokeDescription(path, 0L, duration))
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) builder.setDisplayId(id)
+        val ok = NetaDockAccessibilityService.dispatchGesture(
+            builder.build(),
+            object : AccessibilityService.GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    Logx.d(LogTags.NAV_UI, "画中画滑动手势完成", "display" to id)
+                }
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    Logx.w(LogTags.NAV_UI, "画中画滑动手势被取消", "display" to id)
+                }
+            },
+        )
+        Logx.i(
+            LogTags.NAV_UI,
+            "画中画滑动手势",
+            "display" to id,
+            "fingers" to activePaths.size,
+            "durationMs" to duration,
+            "ok" to ok,
+        )
     }
 
     /**
