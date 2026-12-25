@@ -722,7 +722,8 @@ class PipMirrorHost(private val context: Context) {
      */
     private fun launch(displayId: Int, force: Boolean = false) {
         if (launched && !force) return
-        val i = intent ?: return
+        val baseIntent = intent ?: return
+        val i = com.cardesk.launcher.ui.embed.ActivityEmbed.launchIntentForDisplay(context, baseIntent, pkg, displayId)
         val ok = runCatching {
             val cls = Class.forName("android.app.ActivityOptions")
             val opts = cls.getMethod("makeBasic").invoke(null)

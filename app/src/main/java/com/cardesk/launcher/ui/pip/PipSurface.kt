@@ -385,7 +385,7 @@ class PipSurface(context: Context, private var pal: Palette) : FrameLayout(conte
         // 窗头必须**始终在最上层**：承载内容是在 init 之后才 addView 的，
         // 后加的子 View 会盖住先加的窗头（13:04 实测卡上完全看不到窗头）。
         header.bringToFront()
-        val wantMode = PipRenderPlan.modeFor(translucentWindow)
+        val wantMode = wantRenderMode()
         if (pkg == packageName && ready && content != null && !PipRenderPlan.needsRebuild(activeMode, wantMode)) {
             // 排障场景：「切换应用后画中画还是上一个」——重复包名直接复用时要说明。
             Logx.d(LogTags.NAV_UI, "画中画已承载该包名，复用当前画面", "pkg" to pkg, "role" to role)
@@ -421,7 +421,24 @@ class PipSurface(context: Context, private var pal: Palette) : FrameLayout(conte
      *
      * @return true = 承载面已就位（嵌入成功，或降级成卡片）
      */
+    private fun wantRenderMode(): PipRenderPlan.Mode =
+        if (context.applicationContext.packageName == "com.cardesk.netal") {
+            PipRenderPlan.Mode.MIRROR
+        } else {
+            PipRenderPlan.modeFor(translucentWindow)
+        }
+
     private fun embedContent(pkg: String, label: String): Boolean {
+        if (context.applicationContext.packageName == "com.cardesk.netal") {
+            ready = true
+            activeMode = null
+            val card = fallbackCard(label, pkg)
+            content = card
+            addView(card, insetParams())
+            RoundClip.apply(card, cornerRadius)
+            placeholder.visibility = View.GONE
+            return true
+        }
         // 第228轮：路线按「窗口是不是半透明」选（见 `core/PipRenderPlan.kt`），
         // 主路线建不起来就换另一条，两条都不行才降级成静态卡片。
         //
@@ -429,7 +446,7 @@ class PipSurface(context: Context, private var pal: Palette) : FrameLayout(conte
         // - 窗口不透明 ⇒ `ActivityView`：圆角成立、**触控自带**、切全屏满宽；
         // - 窗口半透明 ⇒ 镜像（`TextureView`）：圆角成立，但**要自己转发触摸**
         //   且建屏后必须 `dontOverrideDisplayInfo`（否则切全屏右侧缺一块）。
-        val plan = PipRenderPlan.modeFor(translucentWindow)
+        val plan = wantRenderMode()
         if (plan == PipRenderPlan.Mode.MIRROR) {
             if (embedMirror(pkg, label)) return true
             Logx.w(

@@ -1280,6 +1280,8 @@ class NavPage(context: Context, private var pal: Palette) : FrameLayout(context)
                 lcaOn = a?.lcaOn == true,
                 alcOn = a?.alcOn == true,
                 rangeKm = range,
+                electricKm = energy?.electricKm,
+                fuelKm = energy?.fuelKm,
                 batteryPct = energy?.batteryPct ?: info?.fuelPercent,
                 fuelPct = energy?.fuelPct ?: info?.fuelPercent,
                 city = idealCity,

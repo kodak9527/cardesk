@@ -185,13 +185,28 @@ internal class LanTopBarView(context: Context) : LanBaseView(context, 1600f, 46f
             LanIcons.draw(canvas, "wheel", x + 20f, cy, 23f, if (state.assistActive) s.accent else s.muted, 1.9f)
             x += 44f
         }
-        val energyRect = RectF(x, 5f, x + 118f, 41f)
-        hit("energy", x, 2f, 118f, 42f)
-        LanDraw.pill(canvas, energyRect, s.subtle)
-        drawBattery(canvas, x + 10f, 16f, s)
-        val rangePaint = LanDraw.text(18f, s.text, medium = true, mono = true)
-        val rangeText = (state.rangeKm?.let { "$it km" } ?: "-- km")
-        canvas.drawText(rangeText, x + 54f, 29f, rangePaint)
+        if (state.electricKm != null || state.fuelKm != null) {
+            val pillW = 244f
+            val energyRect = RectF(x, 5f, x + pillW, 41f)
+            hit("energy", x, 2f, pillW, 42f)
+            LanDraw.pill(canvas, energyRect, s.subtle)
+            drawBattery(canvas, x + 10f, 16f, s)
+            val rangePaint = LanDraw.text(17f, s.text, medium = true)
+            val eText = state.electricKm?.let { "电 $it km" } ?: "电 --"
+            canvas.drawText(eText, x + 50f, 29f, rangePaint)
+            val fuelX = x + 50f + rangePaint.measureText(eText) + 12f
+            LanIcons.draw(canvas, "fuel", fuelX + 9f, 23f, 21f, s.muted, 1.9f)
+            val fText = state.fuelKm?.let { "油 $it km" } ?: "油 --"
+            canvas.drawText(fText, fuelX + 24f, 29f, rangePaint)
+        } else {
+            val energyRect = RectF(x, 5f, x + 118f, 41f)
+            hit("energy", x, 2f, 118f, 42f)
+            LanDraw.pill(canvas, energyRect, s.subtle)
+            drawBattery(canvas, x + 10f, 16f, s)
+            val rangePaint = LanDraw.text(18f, s.text, medium = true, mono = true)
+            val rangeText = (state.rangeKm?.let { "$it km" } ?: "-- km")
+            canvas.drawText(rangeText, x + 54f, 29f, rangePaint)
+        }
 
         val clockPaint = LanDraw.text(21f, s.text, medium = true, mono = true)
         var r = 1594f

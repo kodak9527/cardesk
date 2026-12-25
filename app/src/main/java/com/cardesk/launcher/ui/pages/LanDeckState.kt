@@ -15,6 +15,8 @@ data class LanDeckState(
     val lcaOn: Boolean = false,
     val alcOn: Boolean = false,
     val rangeKm: Int? = null,
+    val electricKm: Int? = null,
+    val fuelKm: Int? = null,
     val batteryPct: Int? = null,
     val fuelPct: Int? = null,
     val city: String = "",

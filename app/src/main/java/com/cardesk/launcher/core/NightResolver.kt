@@ -114,6 +114,13 @@ object NightResolver {
         if (mode == DayNight.MODE_FOLLOW_TIME) {
             return DayNight.isNight(minuteOfDay, prefs.dayStartMin, prefs.nightStartMin)
         }
+        if (mode == DayNight.MODE_FOLLOW_SENSOR) {
+            com.cardesk.launcher.vehicle.AdaptapiDayNight.cachedNightUi()?.let { return it }
+            val sys = systemNightMode(context)
+            cachedCarDayModeNight(sys)?.let { return it }
+            if (sys != null) return sys
+            return DayNight.isNight(minuteOfDay, prefs.dayStartMin, prefs.nightStartMin)
+        }
         // 快路径 3：跟随高德且已有高德广播信号，直接命中
         if (mode == DayNight.MODE_FOLLOW_AMAP) {
             amapNightUi?.let { return it }

@@ -404,6 +404,10 @@ object HostTaskMigration {
         // 现在优先挑「不在我们屏上」的那个，把它搬回来。
         val mine = snapshots.filter { it.pkg == pkg }
         if (mine.isEmpty()) return Result.NOT_FOUND
+        val alreadyOnOurs = mine.firstOrNull {
+            HostTaskMigrator.isOnOurDisplay(it, ourId, ourMetrics, mainMetrics) == true
+        }
+        if (alreadyOnOurs != null) return Result.DONE
         val escaped = mine.firstOrNull {
             HostTaskMigrator.isOnOurDisplay(it, ourId, ourMetrics, mainMetrics) == false
         }

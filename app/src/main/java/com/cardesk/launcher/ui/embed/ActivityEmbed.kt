@@ -548,8 +548,10 @@ object ActivityEmbed {
      */
     private fun startViaPendingIntent(view: View, intent: Intent): Boolean {
         val ctx = view.context
+        val baseCode = intent.`package`?.hashCode() ?: 0
+        val code = if ((intent.flags and Intent.FLAG_ACTIVITY_MULTIPLE_TASK) != 0) baseCode xor 0x4D544C54 else baseCode
         val pending = runCatching {
-            PendingIntent.getActivity(ctx, intent.`package`?.hashCode() ?: 0, intent, PIP_PENDING_INTENT_FLAGS)
+            PendingIntent.getActivity(ctx, code, intent, PIP_PENDING_INTENT_FLAGS)
         }.getOrNull() ?: return false
 
         // ① 两参重载 `startActivity(PendingIntent, ActivityOptions)`（**优先**，第139轮验过这条路）。
@@ -873,7 +875,7 @@ object ActivityEmbed {
          * 「双画开着、副画自愈一次之后主画地图黑掉」的路径。
          */
         private fun launch() {
-            startActivity(view, intent)
+            startActivity(view, ActivityEmbed.launchIntentFor(view, intent, pkg))
             onStarted?.invoke()
         }
 
@@ -985,6 +987,40 @@ object ActivityEmbed {
     fun displayIdOfTask(task: Any): Int? = runCatching {
         task.javaClass.getField("displayId").getInt(task)
     }.getOrNull()
+
+    fun launchIntentFor(view: View, base: Intent, pkg: String): Intent {
+        val ourId = runCatching { virtualDisplayIdOf(view) }.getOrNull()
+        return launchIntentForDisplay(view.context, base, pkg, ourId)
+    }
+
+    fun launchIntentForDisplay(context: Context, base: Intent, pkg: String, ourDisplayId: Int?): Intent {
+        val out = Intent(base)
+        if (hasTaskOutsideOurDisplay(context, pkg, ourDisplayId)) {
+            out.addFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)
+            Logx.i(
+                LogTags.NAV_UI,
+                "承载应用已有其它屏任务，改用新任务启动",
+                "pkg" to pkg,
+                "display" to ourDisplayId,
+            )
+        }
+        return out
+    }
+
+    private fun hasTaskOutsideOurDisplay(context: Context, pkg: String, ourDisplayId: Int?): Boolean {
+        val am = runCatching {
+            context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+        }.getOrNull() ?: return false
+        val tasks = runCatching { am.getRunningTasks(80) }.getOrNull() ?: return false
+        val mine = tasks.filter { it.baseActivity?.packageName == pkg || it.topActivity?.packageName == pkg }
+        if (mine.isEmpty()) return false
+        if (ourDisplayId != null) {
+            for (t in mine) {
+                if (displayIdOfTask(t) == ourDisplayId) return false
+            }
+        }
+        return true
+    }
 
     /**
      * 取承载面所在 **VirtualDisplay 的 displayId**（第130轮；第140轮补 API 28）。

@@ -164,6 +164,32 @@ adb -s 10.0.0.2:15555 reboot
 - 新增 `ConnectivityController` 统一封装蓝牙 / WiFi 系统服务调用；`privapp-permissions-com.cardesk.netal.xml` 同步补充 `BLUETOOTH_PRIVILEGED`、`NETWORK_SETTINGS`、`OVERRIDE_WIFI_CONFIG`，AndroidManifest 补充 `BLUETOOTH_ADMIN` 等权限；
 - 版本：`1.8.5-netaL`（versionCode `5018`）。车机离线，实车开关与连接效果待上线后复核。
 
+## 2.1.3 新高德嵌入限制确认 + 岚境主屏地图占位兜底
+
+- 实车继续验证确认：即使走 `PipMirrorHost` 自建公共虚拟屏，Android 11 `ActivityStackSupervisor.isCallerAllowedToLaunchOnDisplay` 对**任何非 system 持有的虚拟屏**都要求目标 Activity 带 `FLAG_ALLOW_EMBEDDED`（`android:allowEmbedded="true"`），与是否 PUBLIC 无关。新版高德 `com.autonavi.amapautolite` 的 `UsbFillActivity` / `MainMapActivity` 均未声明该标志，CarDesk 又无法获得纯 signature 权限 `INTERNAL_SYSTEM_WINDOW`，所以未修改高德 APK 的前提下，任何虚拟屏嵌入都会触发 `SecurityException: Permission Denial ... launchDisplayId=...`。
+- 当前策略：
+  - 哪吒 L 包在 `PipSurface.embedContent` 不再尝试虚拟屏嵌入（避免看门狗反复重试/刷权限错误）；
+  - 地图槽显示 `LanMapFallbackView` 岚境风格示意地图 + “点击打开新高德地图”入口，城市取真实 `state.city`；点击地图/搜索/全屏按钮/摘要按钮/左下 Dock 地图键统一 `openNetaMap()` 全屏打开新高德，返回后自动回桌面；
+  - 导航引导/ETA/红绿灯覆盖层仍由 `LanMapOverlayView` 真实数据驱动。
+- 续航文字：修正上一版脚本导致源码里“电/油”被写成 `?` 的问题，顶部显示“电池图标 电 xxx km + 油泵图标 油 xxx km”。
+- 后续可选的真嵌入方案（需用户选择）：(1) 修改并重签高德 APK 增加 `allowEmbedded`（可能影响高德签名校验/更新）；(2) 将 CarDesk 主屏改为悬浮覆盖层、让新高德全屏运行在底层，地图区域透明透出（工程量大，但无需改高德）。
+
+## 2.1.2 实车高德嵌入改走公共虚拟屏镜像路线 + 续航字形修复
+
+- 2.1.1 实车日志确认黑屏直接原因不是搬移权限，而是 `SafeActivityOptions.checkPermissions`：`ActivityView` 的私有虚拟屏（owner=com.cardesk.netal，非 system）要求目标 Activity 声明 `android:allowEmbedded="true"`；新高德 `UsbFillActivity` / `MainMapActivity` 均未声明，启动被系统以 `SecurityException: Permission Denial ... launchDisplayId=...` 拒绝。
+- 修复：哪吒 L 包固定走 **`PipMirrorHost` 镜像路线**（`PipRenderPlan.Mode.MIRROR`）。它创建的是 `VIRTUAL_DISPLAY_FLAG_PUBLIC | OWN_CONTENT_ONLY` 公共虚拟屏，`isCallerAllowedToLaunchOnDisplay` 对公共显示器不要求 `allowEmbedded`；同时保留 2.1.1 的 `MULTIPLE_TASK` 启动逻辑，避免复用主屏旧高德任务。镜像路线自带 TextureView 渲染、触摸转发、圆角裁剪、尺寸同步。
+- 顶部续航“电/油”两字此前用 `tnum` 等宽字体绘制导致车机字体渲染成 `?`，改为普通中文 UI 字体；图标 + “电 xxx km / 油 xxx km”正常显示。
+- 2.1.1 的日夜时间段回落与本项共同保留。
+
+## 2.1.1 实车三项修复（白天主题 / 高德嵌入 / 电油分显）
+
+- **白天仍夜间**：实车 `daynight_enabled=true, mode=2（跟随光感）`，但哪吒 L 光感/车机日夜/系统 UI 三路信号均为空，`DayNight.resolveNightUi` 回落到上次应用值（夜间）后一直不变。`NightResolver.resolve` 在跟随光感模式下按“光感 → 车机日夜功能值 → 系统 UI → **本地时段表**”回落，白天（06:00–18:30）自动切日间 Token，不再卡在夜间。
+- **地图黑屏 / 高德未嵌入**：高德车机版已有主屏任务（例如点过全屏高德）时，`ActivityView`/镜像路线的 `NEW_TASK` 启动会复用主屏旧任务；`HostTaskMigration` 想把 task 搬到虚拟屏需要 `moveStackToDisplay` 的 `INTERNAL_SYSTEM_WINDOW`（本包无法获授），搬移失败 → 虚拟屏黑屏。
+  - `ActivityEmbed.launchIntentFor*` 在发现该包任务已在其它显示器时给启动 Intent 加 `FLAG_ACTIVITY_MULTIPLE_TASK`，在车机虚拟屏上新建承载任务；`PendingIntent` 请求码区分多任务模式。
+  - 镜像路线 `PipMirrorHost.launch` 同样改用动态 Intent。
+  - `HostTaskMigration` 若发现该包已有任务在当前虚拟屏，直接判定 DONE，不再尝试搬主屏旧任务。
+- **左上角续航**：`LanDeckState` 增加 `electricKm`/`fuelKm`，顶部状态栏改为同时显示“电池图标 电 xxx km”和“油泵图标 油 xxx km”（不再显示两者相加的总和）；`rangeKm` 仅作非增程车型兜底。
+
 ## 2.1.0 岚境 2.0 经典分屏主屏重构（1920×1080）
 
 - 参考 `Lan-Deck-HMI.zip`（1600×900 基准）按 **1.2×** 等比落到哪吒 L **1920×1080** 设计画布，替换旧三竖卡首页；旧场景页不再作为首页上下滑页出现。
