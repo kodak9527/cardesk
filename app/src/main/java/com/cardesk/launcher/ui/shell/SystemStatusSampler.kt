@@ -418,6 +418,7 @@ class SystemStatusSampler(private val context: Context) {
         lastWifiRawRssi = wifi.rawRssi
         return SystemStatusPolicy.Snapshot(
             wifiKnown = wifi.known,
+            wifiEnabled = wifi.enabled,
             wifiConnected = wifi.connected,
             wifiLevel = wifi.level,
             hotspotOn = hotspot.on,
@@ -434,6 +435,7 @@ class SystemStatusSampler(private val context: Context) {
 
     private data class WifiRead(
         val known: Boolean,
+        val enabled: Boolean,
         val connected: Boolean,
         val level: Int,
         /** 原始 RSSI（dBm），只在诊断日志里出现，不进快照签名。 */
@@ -442,15 +444,18 @@ class SystemStatusSampler(private val context: Context) {
 
     /** WiFi：连没连 + 信号等级。 */
     private fun readWifi(): WifiRead {
+        val wm = runCatching {
+            context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        }.getOrNull()
+        val enabled = runCatching { wm?.isWifiEnabled == true }.getOrDefault(false)
         val connected = runCatching {
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             cm?.getNetworkInfo(ConnectivityManager.TYPE_WIFI)?.isConnected == true
         }.getOrDefault(false)
-        if (!connected) return WifiRead(known = true, connected = false, level = SystemStatusPolicy.LEVEL_UNKNOWN)
-        val rssi = runCatching {
-            val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-            wm?.connectionInfo?.rssi ?: Int.MIN_VALUE
-        }.getOrDefault(Int.MIN_VALUE)
+        if (!connected) {
+            return WifiRead(known = true, enabled = enabled, connected = false, level = SystemStatusPolicy.LEVEL_UNKNOWN)
+        }
+        val rssi = runCatching { wm?.connectionInfo?.rssi ?: Int.MIN_VALUE }.getOrDefault(Int.MIN_VALUE)
         val level = if (rssi in -100..0) {
             runCatching { WifiManager.calculateSignalLevel(rssi, 5) }
                 .getOrDefault(SystemStatusPolicy.LEVEL_UNKNOWN)
@@ -458,7 +463,7 @@ class SystemStatusSampler(private val context: Context) {
         } else {
             SystemStatusPolicy.LEVEL_UNKNOWN
         }
-        return WifiRead(known = true, connected = true, level = level, rawRssi = rssi)
+        return WifiRead(known = true, enabled = enabled, connected = true, level = level, rawRssi = rssi)
     }
 
     private data class HotspotRead(

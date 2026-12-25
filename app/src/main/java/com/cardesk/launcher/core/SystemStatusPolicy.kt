@@ -122,6 +122,7 @@ object SystemStatusPolicy {
     data class Snapshot(
         /** WiFi 状态是否读到了（`ConnectivityManager` 可用）。 */
         val wifiKnown: Boolean = false,
+        val wifiEnabled: Boolean = false,
         /** WiFi **已连接**。 */
         val wifiConnected: Boolean = false,
         /** WiFi 信号等级（0..4）。 */
@@ -152,7 +153,7 @@ object SystemStatusPolicy {
          * 把所有会影响画面的字段拼成一条字符串。
          */
         fun signature(): String = listOf(
-            wifiKnown, wifiConnected, wifiLevel, hotspotOn, hotspotClients,
+            wifiKnown, wifiEnabled, wifiConnected, wifiLevel, hotspotOn, hotspotClients,
             mobileKnown, mobileEnabled, mobileLevel, mobileLabel,
             bluetoothKnown, bluetoothEnabled, bluetoothConnected,
         ).joinToString(",")

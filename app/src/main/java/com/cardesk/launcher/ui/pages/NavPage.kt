@@ -96,6 +96,8 @@ class NavPage(context: Context, private var pal: Palette) : FrameLayout(context)
     var onOpen360Ideal: (() -> Unit)? = null
     var onEditIdealCards: (() -> Unit)? = null
     var onLanAction: ((String) -> Unit)? = null
+    var linkSnapshot: com.cardesk.launcher.core.SystemStatusPolicy.Snapshot =
+        com.cardesk.launcher.core.SystemStatusPolicy.Snapshot()
 
     /**
      * 组合卡（音乐卡）的配色 —— **日夜各一套**，但两套各自的规矩不一样。
@@ -1312,6 +1314,18 @@ class NavPage(context: Context, private var pal: Palette) : FrameLayout(context)
                 guide = idealGuide,
                 expandedDrive = deck.expanded,
                 pipReady = pip.hasContent,
+                wifiKnown = linkSnapshot.wifiKnown,
+                wifiEnabled = linkSnapshot.wifiEnabled,
+                wifiConnected = linkSnapshot.wifiConnected,
+                wifiLevel = linkSnapshot.wifiLevel,
+                btKnown = linkSnapshot.bluetoothKnown,
+                btEnabled = linkSnapshot.bluetoothEnabled,
+                btConnected = linkSnapshot.bluetoothConnected,
+                wpcState = when (info?.netaWpcStatus) {
+                    2 -> 1
+                    10 -> 2
+                    else -> 0
+                },
             ),
         )
     }

@@ -48,6 +48,14 @@ data class LanDeckState(
     val destination: String = "",
     val expandedDrive: Boolean = false,
     val pipReady: Boolean = false,
+    val wifiKnown: Boolean = false,
+    val wifiEnabled: Boolean = false,
+    val wifiConnected: Boolean = false,
+    val wifiLevel: Int = -1,
+    val btKnown: Boolean = false,
+    val btEnabled: Boolean = false,
+    val btConnected: Boolean = false,
+    val wpcState: Int = 0,
 ) {
     val driving: Boolean get() = gear == "D" || gear == "R" || speedKmh > 0
     val assistLabel: String

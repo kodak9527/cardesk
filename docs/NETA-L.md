@@ -7,7 +7,7 @@ Windows 工程根目录执行以下命令。需要 JDK 17、Android SDK 35、Bui
     powershell -ExecutionPolicy Bypass -File tools/build_netal.ps1
     powershell -ExecutionPolicy Bypass -File tools/netal-test/run.ps1
 
-安装 app/build/netalFull/CarDesk-NetaL-Desktop-2.1.7.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
+安装 app/build/netalFull/CarDesk-NetaL-Desktop-2.1.8.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
 
 ## 1.8.0 参考 uni-launcher-neta 的特权能力适配
 
@@ -42,7 +42,7 @@ Windows 工程根目录执行以下命令。需要 JDK 17、Android SDK 35、Bui
 
 2026-12-24 在本车执行 `/system/bin/set-verity-state 0` 并重启后：
 - `ro.boot.veritymode=disabled`，`mount` 显示 `/system` 为 overlayfs，`upperdir=/mnt/scratch/overlay/system/upper`，可写；`tools/push_netal_system_app.ps1` 内已增加 `mount -o remount,rw /system`；
-- 推送 1.8.1 APK（versionCode 5034）到 `/system/priv-app/CarDeskNetaL/CarDesk.apk`，并推送 privapp 权限 XML 与 hidden API 白名单后重启；
+- 推送 1.8.1 APK（versionCode 5035）到 `/system/priv-app/CarDeskNetaL/CarDesk.apk`，并推送 privapp 权限 XML 与 hidden API 白名单后重启；
 - `pm path com.cardesk.netal` 为 `/system/priv-app/CarDeskNetaL/CarDesk.apk`，`dumpsys package` 显示 `PRIVILEGED` / `SYSTEM`；
 - 已授予：`CONTROL_CAR_CLIMATE`、`CAR_VENDOR_EXTENSION`、`CAR_TIRES`、`CAR_MILEAGE`、`CAR_DYNAMICS_STATE`、`CAR_ENERGY`、`CAR_ENERGY_BATTERY`、`ACTIVITY_EMBEDDING`、`WRITE_SECURE_SETTINGS`、`SYSTEM_ALERT_WINDOW`、`MEDIA_CONTENT_CONTROL`、`REAL_GET_TASKS`、`DUMP` 等；
 - 本 ROM 仍为纯 signature、privapp 白名单无法授予：`INTERNAL_SYSTEM_WINDOW`、`READ_FRAME_BUFFER`、`MANAGE_ACTIVITY_STACKS`、`SET_APPOP`。`INTERNAL_SYSTEM_WINDOW` 未授予也是 2024 面板与画中画不可直接使用的原因。
@@ -163,6 +163,15 @@ adb -s 10.0.0.2:15555 reboot
 - WiFi 页：开关 WiFi（`OVERRIDE_WIFI_CONFIG/NETWORK_SETTINGS`）、扫描附近网络、已保存网络直接连接/断开、未保存加密网络在弹窗内输入密码后默认 WPA/WPA2 连接，页面底部含个人热点开关；
 - 新增 `ConnectivityController` 统一封装蓝牙 / WiFi 系统服务调用；`privapp-permissions-com.cardesk.netal.xml` 同步补充 `BLUETOOTH_PRIVILEGED`、`NETWORK_SETTINGS`、`OVERRIDE_WIFI_CONFIG`，AndroidManifest 补充 `BLUETOOTH_ADMIN` 等权限；
 - 版本：`1.8.5-netaL`（versionCode `5018`）。车机离线，实车开关与连接效果待上线后复核。
+
+## 2.1.8 顶栏连接状态颜色语义 + 无线充电状态标识
+
+- `SystemStatusPolicy.Snapshot` 新增 `wifiEnabled`（`WifiManager.isWifiEnabled`），由 `SystemStatusSampler` 采样并经 `NavPage.linkSnapshot` 同步到岚境顶栏。
+- 顶栏 Wi-Fi / 蓝牙统一三态颜色语义：
+  - **已连接**：主题强调蓝（日间 `#0860EA` / 夜间 `#76B3FF`）；
+  - **开关已打开但未连接**：普通中性色（不高亮）；
+  - **关闭/未知**：弱化低透明度（不冒充已连接）。
+- 新增无线充电状态图标（位于音量与麦克风之间，数据取 `VehicleInfo.netaWpcStatus`）：充电中（2）= 蓝色闪电、已充满（10）= 绿色对勾、其它/待机 = 弱化电池底座；点击弹出当前状态提示。旧状态栏仍保持原有逻辑。
 
 ## 2.1.7 高德真实嵌入后的地图覆盖层去重
 
@@ -424,5 +433,5 @@ adb -s 10.0.0.2:15555 shell pm enable com.aispeech.lyra.view
 ## 1.7.3 应用名与 APK 命名
 
 - 哪吒 L 专用构建的应用显示名改为 **CarDesk 哪吒L桌面**（`tools/build_netal.ps1` 生成 Manifest 时替换 label，不改动原版资源共享的 `strings.xml`）。
-- APK 输出文件改为 `app/build/netalFull/CarDesk-NetaL-Desktop-<版本>.apk`，当前为 `CarDesk-NetaL-Desktop-1.7.3.apk`；版本号 `1.7.3-netaL`（versionCode 5034）。
+- APK 输出文件改为 `app/build/netalFull/CarDesk-NetaL-Desktop-<版本>.apk`，当前为 `CarDesk-NetaL-Desktop-1.7.3.apk`；版本号 `1.7.3-netaL`（versionCode 5035）。
 - README 顶部补充哪吒 L 适配版说明、构建命令、截图与已知限制；截图存放于 `docs/neta-l/`。

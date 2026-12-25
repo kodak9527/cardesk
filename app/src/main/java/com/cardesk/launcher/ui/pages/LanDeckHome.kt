@@ -222,17 +222,32 @@ internal class LanTopBarView(context: Context) : LanBaseView(context, 1600f, 46f
         val netPaint = LanDraw.text(16f, s.muted, medium = true, mono = true)
         canvas.drawText("5G", r - 88f, 28f, netPaint)
         LanIcons.draw(canvas, "signal", r - 58f, cy, 22f, s.text, 2f)
-        LanIcons.draw(canvas, "wifi", r - 30f, cy, 22f, s.muted, 1.9f)
+        val wifiColor = when {
+            !state.wifiKnown -> LanDeckStyle.alpha(s.faint, 0.40f)
+            state.wifiConnected -> s.accent
+            state.wifiEnabled -> s.muted
+            else -> LanDeckStyle.alpha(s.faint, 0.55f)
+        }
+        LanIcons.draw(canvas, "wifi", r - 30f, cy, 22f, wifiColor, 1.9f)
         r -= 94f
         hit("theme", r - 38f, 0f, 38f, 46f)
         LanIcons.draw(canvas, if (state.night) "sun" else "moon", r - 19f, cy, 23f, s.text, 1.9f)
         r -= 40f
+        val btColor = when {
+            !state.btKnown -> LanDeckStyle.alpha(s.faint, 0.40f)
+            state.btConnected -> s.accent
+            state.btEnabled -> s.muted
+            else -> LanDeckStyle.alpha(s.faint, 0.55f)
+        }
         hit("bt", r - 38f, 0f, 38f, 46f)
-        LanIcons.draw(canvas, "bt", r - 19f, cy, 22f, s.muted, 1.9f)
+        LanIcons.draw(canvas, "bt", r - 19f, cy, 22f, btColor, 1.9f)
         r -= 40f
         hit("volume", r - 38f, 0f, 38f, 46f)
         LanIcons.draw(canvas, "sound", r - 19f, cy, 23f, s.text, 1.9f)
         r -= 40f
+        hit("wpc", r - 40f, 0f, 40f, 46f)
+        drawWpc(canvas, r - 20f, cy, s)
+        r -= 44f
         hit("mic", r - 38f, 0f, 38f, 46f)
         LanIcons.draw(canvas, "mic", r - 19f, cy, 23f, s.muted, 1.9f)
         r -= 40f
@@ -243,6 +258,36 @@ internal class LanTopBarView(context: Context) : LanBaseView(context, 1600f, 46f
         hit("console", cx - 60f, 0f, 120f, 46f)
         LanDraw.pill(canvas, RectF(cx - 29f, 3f, cx + 29f, 8f), s.divider)
         canvas.restore()
+    }
+
+    private fun drawWpc(canvas: Canvas, cx: Float, cy: Float, s: LanDeckStyle) {
+        val wpc = state.wpcState
+        val color = when (wpc) {
+            1 -> s.accent
+            2 -> s.ok
+            else -> LanDeckStyle.alpha(s.faint, 0.55f)
+        }
+        val stroke = LanDraw.stroke(2f).apply { this.color = color }
+        val fill = LanDraw.fill().apply { this.color = color }
+        canvas.drawRoundRect(RectF(cx - 11f, cy - 11f, cx + 11f, cy + 3f), 4f, 4f, stroke)
+        canvas.drawRoundRect(RectF(cx - 14f, cy + 6f, cx + 14f, cy + 9f), 1.5f, 1.5f, fill)
+        if (wpc == 1) {
+            val bolt = Path().apply {
+                moveTo(cx + 2.5f, cy - 9.2f)
+                lineTo(cx - 3f, cy - 4.2f)
+                lineTo(cx + 0.5f, cy - 4.2f)
+                lineTo(cx - 1.2f, cy + 0.6f)
+                lineTo(cx + 4.2f, cy - 5.4f)
+                lineTo(cx + 0.7f, cy - 5.4f)
+                close()
+            }
+            canvas.drawPath(bolt, fill)
+        } else if (wpc == 2) {
+            canvas.drawLine(cx - 4.2f, cy - 4.6f, cx - 1f, cy - 1.6f, stroke)
+            canvas.drawLine(cx - 1f, cy - 1.6f, cx + 4.8f, cy - 8.2f, stroke)
+        } else {
+            canvas.drawLine(cx - 5f, cy - 4f, cx + 5f, cy - 4f, stroke)
+        }
     }
 
     private fun drawBattery(canvas: Canvas, x: Float, y: Float, s: LanDeckStyle) {

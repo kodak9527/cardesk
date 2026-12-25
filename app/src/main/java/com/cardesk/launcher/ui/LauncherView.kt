@@ -4274,6 +4274,13 @@ fun toggleCam360() {
                 toast("天气已刷新：${weatherCity.ifBlank { "--" }} ${weatherSky.ifBlank { "" }} ${weatherTemp?.let { "${it}°C" } ?: ""}".trim())
             }
             "bell" -> toast("暂无新通知")
+            "wpc" -> toast(
+                "手机无线充电：" + when (lastVehicleInfo?.netaWpcStatus) {
+                    2 -> "充电中"
+                    10 -> "已充满"
+                    else -> "待机"
+                }
+            )
             "clock", "console", "dock_console" -> showSceneQuickControls()
             "map_search", "map_idle", "map_nav", "map_open" -> openNetaMap()
             "map_fullscreen", "dock_map", "map_summary" -> togglePipFullscreen()
@@ -7226,6 +7233,10 @@ fun toggleCam360() {
         sampler.start { snapshot ->
             if (!::statusBar.isInitialized) return@start
             statusBar.systemStatus = snapshot
+            if (::navPage.isInitialized) {
+                navPage.linkSnapshot = snapshot
+                navPage.syncLanDeck()
+            }
         }
     }
 
@@ -7441,6 +7452,7 @@ fun toggleCam360() {
             0f
         }
         navPage.progress = progress
+        if (::statusBar.isInitialized) navPage.linkSnapshot = statusBar.systemStatus
         navPage.syncLanDeck()
         dock.bindMedia(
             track?.title?.ifBlank { "暂无播放" } ?: "暂无播放",
