@@ -7,7 +7,7 @@ Windows 工程根目录执行以下命令。需要 JDK 17、Android SDK 35、Bui
     powershell -ExecutionPolicy Bypass -File tools/build_netal.ps1
     powershell -ExecutionPolicy Bypass -File tools/netal-test/run.ps1
 
-安装 app/build/netalFull/CarDesk-NetaL-Desktop-2.1.10.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
+安装 app/build/netalFull/CarDesk-NetaL-Desktop-2.1.11.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
 
 ## 1.8.0 参考 uni-launcher-neta 的特权能力适配
 
@@ -163,6 +163,13 @@ adb -s 10.0.0.2:15555 reboot
 - WiFi 页：开关 WiFi（`OVERRIDE_WIFI_CONFIG/NETWORK_SETTINGS`）、扫描附近网络、已保存网络直接连接/断开、未保存加密网络在弹窗内输入密码后默认 WPA/WPA2 连接，页面底部含个人热点开关；
 - 新增 `ConnectivityController` 统一封装蓝牙 / WiFi 系统服务调用；`privapp-permissions-com.cardesk.netal.xml` 同步补充 `BLUETOOTH_PRIVILEGED`、`NETWORK_SETTINGS`、`OVERRIDE_WIFI_CONFIG`，AndroidManifest 补充 `BLUETOOTH_ADMIN` 等权限；
 - 版本：`1.8.5-netaL`（versionCode `5018`）。车机离线，实车开关与连接效果待上线后复核。
+
+## 2.1.11 彻底禁用哪吒 L 旧 CarDesk 桌面 Dock
+
+- 返回桌面偶尔出现旧 CarDesk Dock 的来源有两处：
+  1. 旧全局 Dock 浮窗 `GlobalDockService`（`DockBarView`，2032 层）：画中画短暂抢焦点会让 `MainActivity.onPause → homeForeground=false`，旧全局 Dock 便盖到岚境双 Dock 上。现在 `com.cardesk.netal` 包下强制 `legacyDockDisabled`，`want/collapse/blank` 全部 false，旧全局 Dock 窗口保持 INVISIBLE（保留服务壳避免破坏既有 policy/insets 状态）。
+  2. 页内旧 `DockBarView` / `ShellStatusBar` / `NetaStrip`：`applyDockVisibility` 的 `lanHome` 依赖 `page == PAGE_NAV`，任何路径把页号切到 `PAGE_SCENE` 都会重新露出旧桌面。现在哪吒 L 包下 `showPage` 强制落到 `PAGE_NAV`，旧 Dock/状态栏/NetaStrip 无条件隐藏，导航页高度始终 1080。
+- 版本：`2.1.11-netaL`（versionCode `5038`）。
 
 ## 2.1.10 画中画无障碍手势触摸 + 原厂底栏隐藏 + 岚境全局换肤/能量中心
 
@@ -442,5 +449,5 @@ adb -s 10.0.0.2:15555 shell pm enable com.aispeech.lyra.view
 ## 1.7.3 应用名与 APK 命名
 
 - 哪吒 L 专用构建的应用显示名改为 **CarDesk 哪吒L桌面**（`tools/build_netal.ps1` 生成 Manifest 时替换 label，不改动原版资源共享的 `strings.xml`）。
-- APK 输出文件改为 `app/build/netalFull/CarDesk-NetaL-Desktop-<版本>.apk`，当前为 `CarDesk-NetaL-Desktop-2.1.10.apk`；版本号 `2.1.10-netaL`（versionCode 5037）。
+- APK 输出文件改为 `app/build/netalFull/CarDesk-NetaL-Desktop-<版本>.apk`，当前为 `CarDesk-NetaL-Desktop-2.1.11.apk`；版本号 `2.1.11-netaL`（versionCode 5038）。
 - README 顶部补充哪吒 L 适配版说明、构建命令、截图与已知限制；截图存放于 `docs/neta-l/`。

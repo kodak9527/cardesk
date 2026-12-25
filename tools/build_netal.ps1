@@ -36,8 +36,8 @@ $android="$android/android.jar"
 $src='../main/java/com/cardesk/launcher'
 function CheckExit { if ($LASTEXITCODE) {throw "Build failed $LASTEXITCODE"} }
 $out='app/build/netalFull'
-$ver='2.1.10'
-$verCode=5037
+$ver='2.1.11'
+$verCode=5038
 $apkName="CarDesk-NetaL-Desktop-$ver.apk"
 New-Item -Force -ItemType Directory "$out/gen" | Out-Null
 $manifest=(Get-Content app/src/main/AndroidManifest.xml -Encoding UTF8 -Raw).Replace('${applicationId}','com.cardesk.netal').Replace('<manifest ','<manifest package="com.cardesk.launcher" ')

@@ -3313,7 +3313,10 @@ class LauncherView(context: Context) : FrameLayout(context) {
         showPage(target, animate = true)
     }
 
-    private fun showPage(target: Int, animate: Boolean) {
+    private fun showPage(targetRaw: Int, animate: Boolean) {
+        // 哪吒 L 已由岚境主屏完全替代旧桌面页，任何返回/旧入口都只能落到 PAGE_NAV，
+        // 否则旧 scenePage + 经典 DockBarView 会重新露出来。
+        val target = if (isLanDeckOnly()) PAGE_NAV else targetRaw
         // 画中画全屏时它盖在根容器最上层，不还原就切页 = 用户眼前什么都没变。
         // 这条闸口必须排在切页日志**之前**，否则日志里只会看到「切页成功」，
         // 排查时完全看不出上面还压着一层全屏画中画。
@@ -7127,6 +7130,9 @@ fun toggleCam360() {
             translucentWindow = ::navPage.isInitialized && isWindowTranslucent(),
         )
 
+    private fun isLanDeckOnly(): Boolean =
+        context.applicationContext.packageName == "com.cardesk.netal"
+
     private fun applyDockVisibility() {
         if (!::dock.isInitialized) return
         // 第五十六轮：这里用的是**桌面自己**的隐藏开关（`hideHomeDock`），
@@ -7146,8 +7152,9 @@ fun toggleCam360() {
         val globalCovering = globalReserved &&
             runCatching { com.cardesk.launcher.core.dock.GlobalDockService.isShowing() }
                 .getOrDefault(false)
-        val lanHome = context.applicationContext.packageName == "com.cardesk.netal" && page == PAGE_NAV
-        val hide = (prefs.hideHomeDock && !DockBarView.reorderMode) || settings != null || globalCovering || lanHome
+        val lanDeck = isLanDeckOnly()
+        val lanHome = lanDeck && page == PAGE_NAV
+        val hide = lanDeck || (prefs.hideHomeDock && !DockBarView.reorderMode) || settings != null || globalCovering || lanHome
         Logx.d(
             LogTags.DOCK,
             "Dock 可见性",
@@ -7175,7 +7182,7 @@ fun toggleCam360() {
         // （原车状态栏的隐藏走 `prefs.hideStatus` → policy_control，不影响这一条。）
         // 第三十七轮：「隐藏导航页状态栏」这个开关的**默认值改成 false**（见 `Prefs.hideNavStatus`），
         // 所以现在两页都显示状态栏 —— 用户要求「桌面第二页也需要显示状态栏」。
-        val hideBar = (page == PAGE_NAV && prefs.hideNavStatus) || lanHome
+        val hideBar = lanDeck || (page == PAGE_NAV && prefs.hideNavStatus) || lanHome
         val barVis = if (hideBar) View.GONE else View.VISIBLE
         if (statusBar.visibility != barVis) statusBar.visibility = barVis
         // 第八十二轮：翻页圆点搬进了**状态栏那一行**的中间，
@@ -7201,7 +7208,7 @@ fun toggleCam360() {
         // 第五十二轮：状态栏缩到 2/3，内容基线 110 → 73，卡片高度跟着长高。
         // 导航页的顶距只取决于 prefs.hideNavStatus（与当前在首页还是导航页无关），
         // 这样离屏预热的导航页始终与进场后的最终高度一致，切页不再触发 VirtualDisplay.resize。
-        val navTop = if (lanHome) {
+        val navTop = if (lanDeck) {
             0
         } else if (prefs.hideNavStatus) {
             com.cardesk.launcher.ui.pages.NavPage.NAV_CONTENT_TOP_NO_STATUS
@@ -7209,7 +7216,7 @@ fun toggleCam360() {
             com.cardesk.launcher.ui.pages.NavPage.NAV_CONTENT_TOP
         }
         // 高度跟着顶部一起算：底部对齐 Dock 上沿（1080 − 112 = 968，第192轮 Dock 高 112 贴底）。
-        val navHeight = if (lanHome) Design.H.toInt() else DOCK_TOP_Y - navTop
+        val navHeight = if (lanDeck) Design.H.toInt() else DOCK_TOP_Y - navTop
         (navPage.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
             if (lp.topMargin != navTop || lp.height != navHeight) {
                 lp.topMargin = navTop
@@ -7529,7 +7536,7 @@ fun toggleCam360() {
         content.scaleY = scale
         content.translationX = (w - Design.W * scale) / 2f
         val gap = (h - Design.H * scale).coerceAtLeast(0f)
-        val stripHeight = if (netaStrip != null && gap >= 150f) minOf(gap.toInt(), 210) else 0
+        val stripHeight = if (!isLanDeckOnly() && netaStrip != null && gap >= 150f) minOf(gap.toInt(), 210) else 0
         content.translationY = (gap + stripHeight) / 2f
         netaStrip?.let { strip ->
             strip.visibility = if (stripHeight > 0) VISIBLE else GONE

@@ -874,7 +874,11 @@ class GlobalDockService : Service() {
         // 副驾屏只接受 2032 高层窗口：2038 会被原厂 BottomCarSystemBar(layer 24) 遮住，
         // 只露出顶部 22px，宁可不显示也不能留一条残缺 Dock。
         val displayCanShowDock = targetDisplayId == Display.DEFAULT_DISPLAY || useAccessibilityOverlay
-        val want = displayCanShowDock && !suppressed && DockVisibility.want(
+        // 哪吒 L 已改用岚境主屏双 Dock：旧全局 DockBarView 是另一条浮窗，焦点被画中画
+        // 短暂抢走时会在返回桌面瞬间盖到新 Dock 上（用户反馈“返回出现老 CarDesk Dock”）。
+        // 该包下彻底停用旧全局 Dock 内容，只保留服务壳避免影响既有 policy/insets 状态。
+        val legacyDockDisabled = packageName == "com.cardesk.netal"
+        val want = !legacyDockDisabled && displayCanShowDock && !suppressed && DockVisibility.want(
             nativeInsets = nativeInsets,
             homeForeground = homeForeground,
             immersiveAppForeground = immersiveAppForeground,
@@ -882,7 +886,7 @@ class GlobalDockService : Service() {
         )
         // 第205轮：沉浸 App 前台时不再彻底隐藏，而是「收起」——
         // 窗口留着接上滑手势，内容藏起来、底透明，画面仍然全屏。
-        val collapseNow = !want && immersiveAppForeground && !homeForeground
+        val collapseNow = !legacyDockDisabled && !want && immersiveAppForeground && !homeForeground
         // 第三百零五轮：让位（设置页 / 启动页）时**不能让窗口消失**。
         //
         // 实车 m01073：设置页打开时原车 Dock 会露出来。根因就是这里 ——
@@ -891,7 +895,7 @@ class GlobalDockService : Service() {
         // 一开，旧逻辑直接 `INVISIBLE` ⇒ 底部 112px 立即露出原车 Dock。
         // 现在改成「空白占位」：窗口留 VISIBLE、铺一层与背景同色的不透明底、
         // Dock 内容 GONE（不画按钮、也不吃按键）。
-        val blankNow = !want && !collapseNow && suppressed && nativeInsets
+        val blankNow = !legacyDockDisabled && !want && !collapseNow && suppressed && nativeInsets
         when {
             want -> {
                 blank = false
