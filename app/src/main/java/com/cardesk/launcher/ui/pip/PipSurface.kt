@@ -406,8 +406,7 @@ class PipSurface(context: Context, private var pal: Palette) : FrameLayout(conte
         clearContent()
         packageName = pkg
         launchIntent = runCatching {
-            context.packageManager.getLaunchIntentForPackage(pkg)
-                ?.addFlags(ActivityEmbed.PIP_LAUNCH_FLAGS)
+            com.cardesk.launcher.ui.embed.ActivityEmbed.launchIntentForPackage(context, pkg)
         }.getOrNull()
 
         return embedContent(pkg, label)
@@ -429,16 +428,6 @@ class PipSurface(context: Context, private var pal: Palette) : FrameLayout(conte
         }
 
     private fun embedContent(pkg: String, label: String): Boolean {
-        if (context.applicationContext.packageName == "com.cardesk.netal") {
-            ready = true
-            activeMode = null
-            val card = fallbackCard(label, pkg)
-            content = card
-            addView(card, insetParams())
-            RoundClip.apply(card, cornerRadius)
-            placeholder.visibility = View.GONE
-            return true
-        }
         // 第228轮：路线按「窗口是不是半透明」选（见 `core/PipRenderPlan.kt`），
         // 主路线建不起来就换另一条，两条都不行才降级成静态卡片。
         //
@@ -665,8 +654,7 @@ class PipSurface(context: Context, private var pal: Palette) : FrameLayout(conte
         header.bind(labelOf(pkg), pkg)
         header.bringToFront()
         launchIntent = runCatching {
-            context.packageManager.getLaunchIntentForPackage(pkg)
-                ?.addFlags(ActivityEmbed.PIP_LAUNCH_FLAGS)
+            com.cardesk.launcher.ui.embed.ActivityEmbed.launchIntentForPackage(context, pkg)
         }.getOrNull()
         content = view
         ready = true

@@ -168,7 +168,7 @@ object ActivityEmbed {
                 else -> arrayOf(context)
             }
             val view = ctor.newInstance(*args) as View
-            val launchIntent = context.packageManager.getLaunchIntentForPackage(pkg)
+            val launchIntent = launchIntentForPackage(context, pkg)
             if (launchIntent == null) {
                 // 排障场景：「画中画不显示」——包名查不到启动 Intent 就是根因。
                 Logx.w(LogTags.NAV_UI, "嵌入失败：包名没有启动 Intent", "pkg" to pkg)
@@ -987,6 +987,17 @@ object ActivityEmbed {
     fun displayIdOfTask(task: Any): Int? = runCatching {
         task.javaClass.getField("displayId").getInt(task)
     }.getOrNull()
+
+    fun launchIntentForPackage(context: Context, pkg: String): Intent? {
+        if (pkg == "com.autonavi.amapautolite") {
+            return Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+                setClassName(pkg, "com.autonavi.amapauto.MainMapActivity")
+                addFlags(PIP_LAUNCH_FLAGS)
+            }
+        }
+        return context.packageManager.getLaunchIntentForPackage(pkg)?.addFlags(PIP_LAUNCH_FLAGS)
+    }
 
     fun launchIntentFor(view: View, base: Intent, pkg: String): Intent {
         val ourId = runCatching { virtualDisplayIdOf(view) }.getOrNull()

@@ -4276,10 +4276,8 @@ fun toggleCam360() {
             "bell" -> toast("暂无新通知")
             "clock", "console", "dock_console" -> showSceneQuickControls()
             "map_search", "map_idle", "map_nav", "map_open" -> openNetaMap()
-            "map_fullscreen", "dock_map", "map_summary" -> {
-                if (context.applicationContext.packageName == "com.cardesk.netal") openNetaMap() else togglePipFullscreen()
-            }
-            "map_pick" -> if (context.applicationContext.packageName == "com.cardesk.netal" || (isNetaVehicle() && !hasNetaSystemPrivilege())) openNetaMap() else showPipPicker(false)
+            "map_fullscreen", "dock_map", "map_summary" -> togglePipFullscreen()
+            "map_pick" -> if (isNetaVehicle() && !hasNetaSystemPrivilege()) openNetaMap() else showPipPicker(false)
             "media_play" -> {
                 MusicController.get().playPause("岚境媒体条")
                 refresh()

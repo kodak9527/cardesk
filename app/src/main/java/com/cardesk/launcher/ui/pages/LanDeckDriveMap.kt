@@ -385,11 +385,19 @@ internal class LanMapOverlayView(context: Context) : LanBaseView(context, 1038f,
         if (g != null) {
             drawGuide(canvas, s, g, expanded)
             if (!g.cruise && g.remainKm.isNotBlank()) drawSummary(canvas, s, g, expanded)
-        } else {
+            drawFullscreenOnly(canvas, s)
+        } else if (!state.pipReady) {
             drawIdle(canvas, s)
+            drawMapControls(canvas, s, expanded)
         }
-        drawMapControls(canvas, s, expanded)
         canvas.restore()
+    }
+
+    private fun drawFullscreenOnly(canvas: Canvas, s: LanDeckStyle) {
+        val btn = RectF(baseW - 70f, 14f, baseW - 14f, 70f)
+        hit("map_fullscreen_btn", btn.left, btn.top, btn.width(), btn.height())
+        LanDraw.glassButton(canvas, btn, s)
+        LanIcons.draw(canvas, "expand", btn.centerX(), btn.centerY(), 25f, s.text, 2f)
     }
 
     private fun drawGuide(canvas: Canvas, s: LanDeckStyle, g: DesktopGuide, expanded: Boolean) {
@@ -495,7 +503,6 @@ class LanDeckHomeView(context: Context) : FrameLayout(context) {
     internal val mapOverlay = LanMapOverlayView(context)
     internal val dockLeft = LanDockLeftView(context)
     internal val dockRight = LanDockRightView(context)
-    internal val mapFallback = LanMapFallbackView(context)
     val mapSlot = FrameLayout(context)
 
     var onAction: ((String) -> Unit)? = null
@@ -511,7 +518,6 @@ class LanDeckHomeView(context: Context) : FrameLayout(context) {
         mapSlot.clipToPadding = false
         addView(backdrop, match())
         addView(mapSlot, placeSpec(LanDeckSpec.MAP_X, LanDeckSpec.MAP_Y, LanDeckSpec.MAP_W, LanDeckSpec.MAP_H))
-        addView(mapFallback, placeSpec(LanDeckSpec.MAP_X, LanDeckSpec.MAP_Y, LanDeckSpec.MAP_W, LanDeckSpec.MAP_H))
         addView(mapOverlay, placeSpec(LanDeckSpec.MAP_X, LanDeckSpec.MAP_Y, LanDeckSpec.MAP_W, LanDeckSpec.MAP_H))
         addView(driveView, placeSpec(LanDeckSpec.LEFT_X, LanDeckSpec.CONTENT_Y, LanDeckSpec.LEFT_W, LanDeckSpec.DRIVE_H))
         addView(mediaView, placeSpec(LanDeckSpec.LEFT_X, LanDeckSpec.MUSIC_Y, LanDeckSpec.LEFT_W, LanDeckSpec.MUSIC_H))
@@ -525,7 +531,6 @@ class LanDeckHomeView(context: Context) : FrameLayout(context) {
         driveView.onAction = forward
         mediaView.onAction = forward
         mapOverlay.onAction = forward
-        mapFallback.onAction = forward
         dockLeft.onAction = forward
         dockRight.onAction = forward
     }
@@ -538,7 +543,6 @@ class LanDeckHomeView(context: Context) : FrameLayout(context) {
         driveView.state = next
         mediaView.state = next
         mapOverlay.state = next
-        mapFallback.state = next
         dockLeft.state = next
         dockRight.state = next
     }
@@ -550,7 +554,6 @@ class LanDeckHomeView(context: Context) : FrameLayout(context) {
         driveView.state = next
         mediaView.state = next
         mapOverlay.state = next
-        mapFallback.state = next
         onAction?.invoke("expand_done")
     }
 
@@ -562,11 +565,9 @@ class LanDeckHomeView(context: Context) : FrameLayout(context) {
         driveView.baseW = leftW
         mediaView.baseW = leftW
         mapOverlay.baseW = mapW
-        mapFallback.baseW = mapW
         driveView.layoutParams = placeSpec(LanDeckSpec.LEFT_X, LanDeckSpec.CONTENT_Y, leftW, LanDeckSpec.DRIVE_H)
         mediaView.layoutParams = placeSpec(LanDeckSpec.LEFT_X, LanDeckSpec.MUSIC_Y, leftW, LanDeckSpec.MUSIC_H)
         mapSlot.layoutParams = placeSpec(mapX, LanDeckSpec.MAP_Y, mapW, LanDeckSpec.MAP_H)
-        mapFallback.layoutParams = placeSpec(mapX, LanDeckSpec.MAP_Y, mapW, LanDeckSpec.MAP_H)
         mapOverlay.layoutParams = placeSpec(mapX, LanDeckSpec.MAP_Y, mapW, LanDeckSpec.MAP_H)
         requestLayout()
     }

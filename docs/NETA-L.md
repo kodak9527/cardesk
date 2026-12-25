@@ -7,7 +7,7 @@ Windows 工程根目录执行以下命令。需要 JDK 17、Android SDK 35、Bui
     powershell -ExecutionPolicy Bypass -File tools/build_netal.ps1
     powershell -ExecutionPolicy Bypass -File tools/netal-test/run.ps1
 
-安装 app/build/netalFull/CarDesk-NetaL-Desktop-2.1.0.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
+安装 app/build/netalFull/CarDesk-NetaL-Desktop-2.1.7.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
 
 ## 1.8.0 参考 uni-launcher-neta 的特权能力适配
 
@@ -42,7 +42,7 @@ Windows 工程根目录执行以下命令。需要 JDK 17、Android SDK 35、Bui
 
 2026-12-24 在本车执行 `/system/bin/set-verity-state 0` 并重启后：
 - `ro.boot.veritymode=disabled`，`mount` 显示 `/system` 为 overlayfs，`upperdir=/mnt/scratch/overlay/system/upper`，可写；`tools/push_netal_system_app.ps1` 内已增加 `mount -o remount,rw /system`；
-- 推送 1.8.1 APK（versionCode 5014）到 `/system/priv-app/CarDeskNetaL/CarDesk.apk`，并推送 privapp 权限 XML 与 hidden API 白名单后重启；
+- 推送 1.8.1 APK（versionCode 5034）到 `/system/priv-app/CarDeskNetaL/CarDesk.apk`，并推送 privapp 权限 XML 与 hidden API 白名单后重启；
 - `pm path com.cardesk.netal` 为 `/system/priv-app/CarDeskNetaL/CarDesk.apk`，`dumpsys package` 显示 `PRIVILEGED` / `SYSTEM`；
 - 已授予：`CONTROL_CAR_CLIMATE`、`CAR_VENDOR_EXTENSION`、`CAR_TIRES`、`CAR_MILEAGE`、`CAR_DYNAMICS_STATE`、`CAR_ENERGY`、`CAR_ENERGY_BATTERY`、`ACTIVITY_EMBEDDING`、`WRITE_SECURE_SETTINGS`、`SYSTEM_ALERT_WINDOW`、`MEDIA_CONTENT_CONTROL`、`REAL_GET_TASKS`、`DUMP` 等；
 - 本 ROM 仍为纯 signature、privapp 白名单无法授予：`INTERNAL_SYSTEM_WINDOW`、`READ_FRAME_BUFFER`、`MANAGE_ACTIVITY_STACKS`、`SET_APPOP`。`INTERNAL_SYSTEM_WINDOW` 未授予也是 2024 面板与画中画不可直接使用的原因。
@@ -163,6 +163,29 @@ adb -s 10.0.0.2:15555 reboot
 - WiFi 页：开关 WiFi（`OVERRIDE_WIFI_CONFIG/NETWORK_SETTINGS`）、扫描附近网络、已保存网络直接连接/断开、未保存加密网络在弹窗内输入密码后默认 WPA/WPA2 连接，页面底部含个人热点开关；
 - 新增 `ConnectivityController` 统一封装蓝牙 / WiFi 系统服务调用；`privapp-permissions-com.cardesk.netal.xml` 同步补充 `BLUETOOTH_PRIVILEGED`、`NETWORK_SETTINGS`、`OVERRIDE_WIFI_CONFIG`，AndroidManifest 补充 `BLUETOOTH_ADMIN` 等权限；
 - 版本：`1.8.5-netaL`（versionCode `5018`）。车机离线，实车开关与连接效果待上线后复核。
+
+## 2.1.7 高德真实嵌入后的地图覆盖层去重
+
+- 2.1.6 实车已验证：右侧地图槽成功显示真实新高德地图（东莞松山湖，虚拟屏 `CarDesk 画中画` 1246×895，TextureView 渲染），巡航/导航由高德自身按虚拟屏尺寸自适应。
+- 为避免与高德原生 UI 重复，`LanMapOverlayView` 调整：无导航且 `pipReady=true` 时不再绘制“未在导航”卡片和自绘工具条，完整露出高德原生搜索/3D/缩放/定位；导航时保留岚境转向卡、ETA 摘要卡，右上只保留一个“全屏地图”按钮；无真实画中画时才使用示意兜底覆盖层。
+- 地图全屏/摘要/Dock 地图恢复为切换画中画全屏；左上“打开高德”仍可全屏启动。
+
+## 2.1.6 高德嵌入改走镜像路线（TextureView）
+
+- 2.1.5 显式启动 `MainMapActivity` 后高德已进入虚拟屏并正常广播导航/区域状态，但 ActivityView LAYER 路线依赖窗口控洞与独立图层，实车窗口透明洞下仍显示黑屏（采样提示“透明洞，不判黑”）。
+- 哪吒 L 包改用 `PipMirrorHost` 镜像路线：自建 `PUBLIC|OWN_CONTENT_ONLY` 虚拟屏 + `TextureView` 直接渲染到地图槽；`launchIntentForPackage` 仍显式启动带 allowEmbedded 的 `MainMapActivity`，并配合 `MULTIPLE_TASK` 处理已有主屏高德任务。巡航/导航及地图槽尺寸变化通过 TextureView `onSurfaceTextureSizeChanged -> VirtualDisplay.resize` 自动适配。
+
+## 2.1.5 高德嵌入改用显式 MainMapActivity 启动
+
+- 补丁后实测：`com.autonavi.amapauto.MainMapActivity` 等 5 个 Activity 的 `ActivityInfo.FLAG_ALLOW_EMBEDDED` 已置位，但高德启动入口 `UsbFillActivity` 仍为 false（Manifest 中已有 `allowEmbedded=true`，PackageManager 未置位），画中画仍被系统拒绝。
+- CarDesk 2.1.5：`ActivityEmbed.launchIntentForPackage()` 对 `com.autonavi.amapautolite` 不再使用 `getLaunchIntentForPackage`（返回 `UsbFillActivity`），改为显式 `Intent(ACTION_MAIN) + CATEGORY_LAUNCHER + ComponentName(pkg, "com.autonavi.amapauto.MainMapActivity")`；`PipSurface` 主/副画启动 Intent 同步使用该 helper。`MainMapActivity` 已带 allowEmbedded，CarDesk 持 `ACTIVITY_EMBEDDING` 且虚拟屏归属自身，可通过 `SafeActivityOptions` 检查。
+
+## 2.1.4 新高德 Manifest 补 allowEmbedded，恢复真实画中画嵌入
+
+- 新高德 `com.autonavi.amapautolite`（车机现装 9.1.0.600087，targetSdk 23，已由第三方修改重签）通过 AXML 二进制补丁给全部 6 个 `<activity>`（含 `UsbFillActivity`、`MainMapActivity`）增加 `android:allowEmbedded="true"`（资源 ID `0x010103F5`），保留原资源/字符串索引并重新对齐；重签后安装。
+- CarDesk 2.1.4 移除 2.1.3 的哪吒 L 嵌入禁用/示意地图兜底，恢复 `ActivityView`（默认 `PipRenderPlan.MODE_LAYER`）真实嵌入；导航/巡航时高德画中画随地图槽（1246×895，默认）与展开态（667×895）自动 resize；`HostTaskMigration` 优先认定已在虚拟屏的任务，`ActivityEmbed` 对已有主屏高德任务使用 `FLAG_ACTIVITY_MULTIPLE_TASK` 新建承载任务。
+- 地图全屏/摘要按钮与 Dock 地图键恢复为切换画中画全屏；左上搜索/无导航卡片仍可全屏打开高德。
+- 高德数据备份：升级前备份 `/data/user/0/com.autonavi.amapautolite`；如新签名 APK 功能异常可恢复原 APK 与数据。
 
 ## 2.1.3 新高德嵌入限制确认 + 岚境主屏地图占位兜底
 
@@ -401,5 +424,5 @@ adb -s 10.0.0.2:15555 shell pm enable com.aispeech.lyra.view
 ## 1.7.3 应用名与 APK 命名
 
 - 哪吒 L 专用构建的应用显示名改为 **CarDesk 哪吒L桌面**（`tools/build_netal.ps1` 生成 Manifest 时替换 label，不改动原版资源共享的 `strings.xml`）。
-- APK 输出文件改为 `app/build/netalFull/CarDesk-NetaL-Desktop-<版本>.apk`，当前为 `CarDesk-NetaL-Desktop-1.7.3.apk`；版本号 `1.7.3-netaL`（versionCode 5011）。
+- APK 输出文件改为 `app/build/netalFull/CarDesk-NetaL-Desktop-<版本>.apk`，当前为 `CarDesk-NetaL-Desktop-1.7.3.apk`；版本号 `1.7.3-netaL`（versionCode 5034）。
 - README 顶部补充哪吒 L 适配版说明、构建命令、截图与已知限制；截图存放于 `docs/neta-l/`。
