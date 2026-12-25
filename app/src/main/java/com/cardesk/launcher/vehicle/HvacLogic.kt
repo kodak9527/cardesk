@@ -138,15 +138,21 @@ class HvacLogic(
                 val level = HvacCodec.seatLevel(HvacIds.SEAT_HEAT, value)
                 if (zone == HvacIds.ZONE_DRIVER) state.copy(seatHeatDriver = level) else state.copy(seatHeatPassenger = level)
             }
-            HvacIds.SEAT_MASSAGE -> {
-                val mode = value.takeIf { it in 1..5 } ?: 0
-                if (zone == HvacIds.ZONE_DRIVER) state.copy(seatMassageDriver = mode)
-                else state.copy(seatMassagePassenger = mode)
-            }
-            HvacIds.SEAT_MASSAGE_LEVEL -> {
-                val level = value.takeIf { it in 1..3 } ?: state.seatMassageLevelOf(zone)
-                if (zone == HvacIds.ZONE_DRIVER) state.copy(seatMassageLevelDriver = level)
-                else state.copy(seatMassageLevelPassenger = level)
+            HvacIds.SEAT_MASSAGE, HvacIds.SEAT_MASSAGE_LEVEL -> {
+                // 按摩按 0..3 三档处理（0=关闭），由强度属性决定开关与档位；
+                // 旧模式属性只作兼容，不再把默认值 3 当“按摩3”显示。
+                val level = when {
+                    value in 0..3 -> value
+                    else -> state.seatMassageLevelOf(zone)
+                }
+                val mode = if (level > 0) 1 else 0
+                if (zone == HvacIds.ZONE_DRIVER) state.copy(
+                    seatMassageDriver = mode,
+                    seatMassageLevelDriver = level,
+                ) else state.copy(
+                    seatMassagePassenger = mode,
+                    seatMassageLevelPassenger = level,
+                )
             }
             HvacIds.SEAT_VENT -> {
                 val level = HvacCodec.seatLevel(HvacIds.SEAT_VENT, value)
@@ -550,14 +556,11 @@ class HvacLogic(
         }
     }
 
-    /** 座椅按摩模式循环：关闭 → 1 → 2 → 3 → 4 → 5 → 关闭。 */
+    /** 座椅按摩档位循环：关 → 1 → 2 → 3 → 关（与加热/通风一致）。 */
     fun cycleSeatMassage(zone: Int) {
-        val current = state.seatMassageOf(zone)
-        val next = when (current) {
-            in 1..4 -> current + 1
-            5 -> 0
-            else -> 1
-        }
+        val current = state.seatMassageLevelOf(zone).coerceIn(0, 3)
+        val next = if (current >= 3) 0 else current + 1
+        val mode = if (next > 0) 1 else 0
         Logx.event(
             LogTags.HVAC,
             "座椅按摩",
@@ -565,37 +568,18 @@ class HvacLogic(
             "from" to current,
             "to" to next,
         )
-        state = if (zone == HvacIds.ZONE_DRIVER) state.copy(seatMassageDriver = next)
-        else state.copy(seatMassagePassenger = next)
-        if (next == 0) {
-            send(HvacIds.SEAT_MASSAGE, zone, 0, op = "座椅按摩关闭")
-        } else {
-            if (current == 0) {
-                val level = state.seatMassageLevelOf(zone).takeIf { it in 1..3 } ?: 2
-                state = if (zone == HvacIds.ZONE_DRIVER) state.copy(seatMassageLevelDriver = level)
-                else state.copy(seatMassageLevelPassenger = level)
-                send(HvacIds.SEAT_MASSAGE_LEVEL, zone, level, op = "座椅按摩强度")
-            }
-            send(HvacIds.SEAT_MASSAGE, zone, next, op = "座椅按摩")
-        }
+        state = if (zone == HvacIds.ZONE_DRIVER) state.copy(
+            seatMassageDriver = mode,
+            seatMassageLevelDriver = next,
+        ) else state.copy(
+            seatMassagePassenger = mode,
+            seatMassageLevelPassenger = next,
+        )
+        send(HvacIds.SEAT_MASSAGE_LEVEL, zone, next, op = if (next == 0) "座椅按摩关闭" else "座椅按摩${next}档")
     }
 
-    /** 按摩强度循环：低 → 中 → 高 → 低（按摩关闭时不响应）。 */
-    fun cycleSeatMassageLevel(zone: Int) {
-        if (state.seatMassageOf(zone) <= 0) return
-        val current = state.seatMassageLevelOf(zone).coerceIn(1, 3)
-        val next = if (current >= 3) 1 else current + 1
-        Logx.event(
-            LogTags.HVAC,
-            "座椅按摩强度",
-            "zone" to VehicleLog.zoneName(zone),
-            "from" to current,
-            "to" to next,
-        )
-        state = if (zone == HvacIds.ZONE_DRIVER) state.copy(seatMassageLevelDriver = next)
-        else state.copy(seatMassageLevelPassenger = next)
-        send(HvacIds.SEAT_MASSAGE_LEVEL, zone, next, op = "座椅按摩强度")
-    }
+    /** 按摩强度循环：关 → 1 → 2 → 3 → 关。 */
+    fun cycleSeatMassageLevel(zone: Int) = cycleSeatMassage(zone)
 
     // ------------------------------------------------------------------ 内部
 

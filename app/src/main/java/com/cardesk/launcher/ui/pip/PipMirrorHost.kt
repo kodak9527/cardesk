@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Path
 import android.graphics.PointF
+import android.graphics.RectF
 import android.graphics.SurfaceTexture
 import android.hardware.display.DisplayManager
 import android.os.Build
@@ -101,6 +102,18 @@ class PipMirrorHost(private val context: Context) {
     private var touchMaxMove = 0f
     private var touchMaxPointers = 0
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.coerceAtLeast(10)
+    private var streamSession = 0
+    private var streamActive = false
+    private var streamInFlight = false
+    private var streamFingerUp = false
+    private var streamFinalSent = false
+    private var ignoreMulti = false
+    private var lastStroke: GestureDescription.StrokeDescription? = null
+    private var lastDeliveredVirtual: PointF? = null
+    private var lastDeliveredView: PointF? = null
+    private val pendingPoints = mutableListOf<PointF>()
+    private var pendingFirstRawTime = 0L
+    private var pendingLastRawTime = 0L
 
     /** 上一次 `VirtualDisplay` 的尺寸（用来去重重复的 resize）。 */
     private var lastVirtualW = 0
@@ -492,6 +505,11 @@ class PipMirrorHost(private val context: Context) {
                 touchMaxPointers = maxOf(touchMaxPointers, event.pointerCount)
                 touchPaths.getOrPut(pid) { mutableListOf() }.add(PointF(event.getX(idx), event.getY(idx)))
                 touchLastTime = event.eventTime
+                if (streamActive && !streamFingerUp) {
+                    // 单指拖动中又落下第二指：先把单指触摸安全抬手，本次不混发 pinch。
+                    ignoreMulti = true
+                    finishStream(id)
+                }
             }
             MotionEvent.ACTION_MOVE -> {
                 touchLastTime = event.eventTime
@@ -502,12 +520,23 @@ class PipMirrorHost(private val context: Context) {
                     val list = touchPaths.getOrPut(pid) { mutableListOf() }
                     val last = list.lastOrNull()
                     if (last == null || kotlin.math.hypot((x - last.x).toDouble(), (y - last.y).toDouble()) >= 1.5) {
-                        list.add(PointF(x, y))
+                        if (list.size < 240) list.add(PointF(x, y))
                     }
                 }
                 val dx = event.x - touchDown0.x
                 val dy = event.y - touchDown0.y
                 touchMaxMove = maxOf(touchMaxMove, kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat())
+                if (touchMaxPointers <= 1 && !ignoreMulti) {
+                    val cur = PointF(event.x, event.y)
+                    if (!streamActive) {
+                        if (touchMaxMove >= touchSlop && NetaDockAccessibilityService.isConnected()) {
+                            startSingleStream(id, cur, event.eventTime)
+                        }
+                    } else if (!streamFingerUp) {
+                        enqueuePending(cur, event.eventTime)
+                        if (!streamInFlight) sendSingleStreamChunk(id, willContinue = true)
+                    }
+                }
             }
             MotionEvent.ACTION_POINTER_UP -> {
                 val idx = event.actionIndex
@@ -520,91 +549,324 @@ class PipMirrorHost(private val context: Context) {
                 val pid = event.getPointerId(idx)
                 touchPaths.getOrPut(pid) { mutableListOf() }.add(PointF(event.getX(idx), event.getY(idx)))
                 touchLastTime = event.eventTime
-                dispatchTouchGesture(id)
-                resetTouchSession()
+                if (streamActive) {
+                    if (!ignoreMulti && touchMaxPointers <= 1) {
+                        enqueuePending(PointF(event.x, event.y), event.eventTime)
+                    }
+                    finishStream(id)
+                } else if (touchMaxPointers > 1) {
+                    dispatchPinchGesture(id)
+                    resetTouchSession()
+                } else {
+                    dispatchTapGesture(id, PointF(event.x, event.y))
+                    resetTouchSession()
+                }
             }
-            MotionEvent.ACTION_CANCEL -> resetTouchSession()
+            MotionEvent.ACTION_CANCEL -> {
+                if (streamActive) {
+                    finishStream(id)
+                } else {
+                    resetTouchSession()
+                }
+            }
         }
         return true
     }
 
     private fun resetTouchSession() {
+        streamSession++
         touchPaths.clear()
+        pendingPoints.clear()
+        pendingFirstRawTime = 0L
+        pendingLastRawTime = 0L
         touchDownTime = 0L
         touchLastTime = 0L
         touchMaxMove = 0f
         touchMaxPointers = 0
+        streamActive = false
+        streamInFlight = false
+        streamFingerUp = false
+        streamFinalSent = false
+        ignoreMulti = false
+        lastStroke = null
+        lastDeliveredVirtual = null
+        lastDeliveredView = null
     }
 
-    private fun dispatchTouchGesture(id: Int) {
-        val activePaths = touchPaths.filterValues { it.isNotEmpty() }
-        if (activePaths.isEmpty()) return
-        if (!NetaDockAccessibilityService.isConnected()) {
-            Logx.w(LogTags.NAV_UI, "画中画触摸手势未派发：无障碍服务未连接", "display" to id)
+    private fun enqueuePending(p: PointF, rawTime: Long) {
+        if (pendingPoints.isEmpty()) pendingFirstRawTime = rawTime
+        pendingLastRawTime = rawTime
+        val last = pendingPoints.lastOrNull()
+        if (last == null || kotlin.math.hypot((p.x - last.x).toDouble(), (p.y - last.y).toDouble()) >= 0.5) {
+            pendingPoints.add(PointF(p.x, p.y))
+        }
+    }
+
+    private fun startSingleStream(id: Int, cur: PointF, rawTime: Long) {
+        streamActive = true
+        streamInFlight = false
+        streamFingerUp = false
+        streamFinalSent = false
+        ignoreMulti = false
+        pendingPoints.clear()
+        pendingFirstRawTime = 0L
+        pendingLastRawTime = 0L
+        lastStroke = null
+        lastDeliveredVirtual = null
+        lastDeliveredView = null
+        val duration = (rawTime - touchDownTime).coerceIn(20L, 48L)
+        val rawPoints = listOf(touchDown0, cur)
+        sendSingleStreamChunkInternal(id, rawPoints, duration, willContinue = true)
+    }
+
+    private fun finishStream(id: Int) {
+        if (!streamActive) return
+        streamFingerUp = true
+        if (!streamInFlight && !streamFinalSent) {
+            sendSingleStreamChunk(id, willContinue = false)
+        }
+    }
+
+    private fun sendSingleStreamChunk(id: Int, willContinue: Boolean) {
+        if (!streamActive || streamInFlight || streamFinalSent) return
+        val raw = if (pendingPoints.isEmpty()) emptyList() else pendingPoints.map { PointF(it.x, it.y) }
+        val duration = when {
+            pendingFirstRawTime > 0L && pendingLastRawTime > pendingFirstRawTime ->
+                (pendingLastRawTime - pendingFirstRawTime).coerceIn(16L, 48L)
+            else -> 32L
+        }
+        pendingPoints.clear()
+        pendingFirstRawTime = 0L
+        pendingLastRawTime = 0L
+        sendSingleStreamChunkInternal(id, raw, duration, willContinue)
+    }
+
+    private fun sendSingleStreamChunkInternal(
+        id: Int,
+        rawPoints: List<PointF>,
+        duration: Long,
+        willContinue: Boolean,
+    ) {
+        val size = virtualSize()
+        val startV = lastDeliveredVirtual
+        val (path, endV) = buildStreamPath(rawPoints, startV, size.first, size.second) ?: run {
+            if (!willContinue) resetTouchSession()
             return
         }
-        val dw = virtualWidth().takeIf { it > 0 } ?: view.width
-        val dh = virtualHeight().takeIf { it > 0 } ?: view.height
-        val sx = if (view.width > 0) dw.toFloat() / view.width else 1f
-        val sy = if (view.height > 0) dh.toFloat() / view.height else 1f
-        val elapsed = (touchLastTime - touchDownTime).coerceAtLeast(0L)
-        val single = activePaths.size == 1 && touchMaxPointers <= 1
-        if (single && touchMaxMove <= touchSlop && elapsed <= 700L) {
-            val p = activePaths.values.first().last()
-            val path = Path()
-            path.moveTo(p.x * sx, p.y * sy)
-            val stroke = GestureDescription.StrokeDescription(path, 0L, 70L)
-            val builder = GestureDescription.Builder().addStroke(stroke)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) builder.setDisplayId(id)
-            val ok = NetaDockAccessibilityService.dispatchGesture(
-                builder.build(),
-                object : AccessibilityService.GestureResultCallback() {
-                    override fun onCompleted(gestureDescription: GestureDescription?) {
-                        Logx.d(LogTags.NAV_UI, "画中画点击手势完成", "display" to id)
-                    }
-                    override fun onCancelled(gestureDescription: GestureDescription?) {
-                        Logx.w(LogTags.NAV_UI, "画中画点击手势被取消", "display" to id)
-                    }
-                },
-            )
-            Logx.i(LogTags.NAV_UI, "画中画点击手势", "display" to id, "x" to p.x, "y" to p.y, "ok" to ok)
-            return
-        }
-        val duration = elapsed.coerceIn(80L, 1200L)
-        val builder = GestureDescription.Builder()
-        activePaths.values.forEach { pts ->
-            val path = Path()
-            val first = pts.first()
-            path.moveTo(first.x * sx, first.y * sy)
-            if (pts.size == 1) {
-                path.lineTo(first.x * sx + 0.5f, first.y * sy)
+        if (rawPoints.isNotEmpty()) lastDeliveredView = rawPoints.last()
+        val stroke = try {
+            val prev = lastStroke
+            if (prev == null) {
+                GestureDescription.StrokeDescription(path, 0L, duration.coerceAtLeast(16L), willContinue)
             } else {
-                for (i in 1 until pts.size) {
-                    path.lineTo(pts[i].x * sx, pts[i].y * sy)
-                }
+                prev.continueStroke(
+                    path, 0L, duration.coerceAtLeast(16L), willContinue,
+                )
             }
-            builder.addStroke(GestureDescription.StrokeDescription(path, 0L, duration))
+        } catch (t: Throwable) {
+            Logx.w(LogTags.NAV_UI, "画中画连续手势构建失败", t, "display" to id)
+            resetTouchSession()
+            return
         }
+        val builder = GestureDescription.Builder().addStroke(stroke)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) builder.setDisplayId(id)
+        val gesture = try {
+            builder.build()
+        } catch (t: Throwable) {
+            Logx.w(LogTags.NAV_UI, "画中画连续手势非法", t, "display" to id)
+            resetTouchSession()
+            return
+        }
+        val session = streamSession
+        lastStroke = stroke
+        lastDeliveredVirtual = endV
+        if (!willContinue) streamFinalSent = true
+        streamInFlight = true
         val ok = NetaDockAccessibilityService.dispatchGesture(
-            builder.build(),
+            gesture,
             object : AccessibilityService.GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
-                    Logx.d(LogTags.NAV_UI, "画中画滑动手势完成", "display" to id)
+                    if (session != streamSession) return
+                    streamInFlight = false
+                    if (streamFingerUp) {
+                        if (!streamFinalSent) {
+                            sendSingleStreamChunk(id, willContinue = false)
+                        } else {
+                            resetTouchSession()
+                        }
+                    } else if (pendingPoints.isNotEmpty()) {
+                        sendSingleStreamChunk(id, willContinue = true)
+                    }
                 }
+
                 override fun onCancelled(gestureDescription: GestureDescription?) {
-                    Logx.w(LogTags.NAV_UI, "画中画滑动手势被取消", "display" to id)
+                    if (session != streamSession) return
+                    Logx.w(LogTags.NAV_UI, "画中画连续手势被取消", "display" to id)
+                    resetTouchSession()
                 }
             },
         )
-        Logx.i(
-            LogTags.NAV_UI,
-            "画中画滑动手势",
-            "display" to id,
-            "fingers" to activePaths.size,
-            "durationMs" to duration,
-            "ok" to ok,
+        if (!ok) {
+            streamInFlight = false
+            Logx.w(LogTags.NAV_UI, "画中画连续手势派发失败", "display" to id)
+            resetTouchSession()
+        }
+    }
+
+    private fun dispatchTapGesture(id: Int, raw: PointF) {
+        if (!NetaDockAccessibilityService.isConnected()) {
+            Logx.w(LogTags.NAV_UI, "画中画点击手势未派发：无障碍服务未连接", "display" to id)
+            return
+        }
+        val (dw, dh) = virtualSize()
+        val v = mapVirtual(raw, dw, dh)
+        val path = Path().apply { moveTo(v.x, v.y) }
+        val stroke = try {
+            GestureDescription.StrokeDescription(path, 0L, 40L)
+        } catch (t: Throwable) {
+            Logx.w(LogTags.NAV_UI, "画中画点击手势构建失败", t, "display" to id)
+            return
+        }
+        val builder = GestureDescription.Builder().addStroke(stroke)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) builder.setDisplayId(id)
+        val gesture = try {
+            builder.build()
+        } catch (t: Throwable) {
+            Logx.w(LogTags.NAV_UI, "画中画点击手势非法", t, "display" to id)
+            return
+        }
+        val ok = NetaDockAccessibilityService.dispatchGesture(
+            gesture,
+            object : AccessibilityService.GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    Logx.d(LogTags.NAV_UI, "画中画点击手势完成", "display" to id)
+                }
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    Logx.w(LogTags.NAV_UI, "画中画点击手势被取消", "display" to id)
+                }
+            },
         )
+        Logx.i(LogTags.NAV_UI, "画中画点击手势", "display" to id, "x" to raw.x, "y" to raw.y, "ok" to ok)
+    }
+
+    private fun dispatchPinchGesture(id: Int) {
+        val activePaths = touchPaths.filterValues { it.isNotEmpty() }
+        if (activePaths.isEmpty()) return
+        if (!NetaDockAccessibilityService.isConnected()) {
+            Logx.w(LogTags.NAV_UI, "画中画手势未派发：无障碍服务未连接", "display" to id)
+            return
+        }
+        val (dw, dh) = virtualSize()
+        val elapsed = (touchLastTime - touchDownTime).coerceAtLeast(0L)
+        val duration = elapsed.coerceIn(60L, 1200L)
+        val builder = GestureDescription.Builder()
+        try {
+            activePaths.values.forEach { pts ->
+                val path = Path()
+                var last = mapVirtual(pts.first(), dw, dh)
+                path.moveTo(last.x, last.y)
+                for (i in 1 until pts.size) {
+                    val v = mapVirtual(pts[i], dw, dh)
+                    if (kotlin.math.hypot((v.x - last.x).toDouble(), (v.y - last.y).toDouble()) >= 0.2) {
+                        path.lineTo(v.x, v.y)
+                        last = v
+                    }
+                }
+                val b = RectF()
+                path.computeBounds(b, true)
+                if (b.left == b.right && b.top == b.bottom) {
+                    val n = tinyStep(last, dw, dh)
+                    path.lineTo(n.x, n.y)
+                }
+                builder.addStroke(GestureDescription.StrokeDescription(path, 0L, duration))
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) builder.setDisplayId(id)
+            val gesture = builder.build()
+            val ok = NetaDockAccessibilityService.dispatchGesture(
+                gesture,
+                object : AccessibilityService.GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) {
+                        Logx.d(LogTags.NAV_UI, "画中画双指手势完成", "display" to id)
+                    }
+                    override fun onCancelled(gestureDescription: GestureDescription?) {
+                        Logx.w(LogTags.NAV_UI, "画中画双指手势被取消", "display" to id)
+                    }
+                },
+            )
+            Logx.i(
+                LogTags.NAV_UI,
+                "画中画双指手势",
+                "display" to id,
+                "fingers" to activePaths.size,
+                "durationMs" to duration,
+                "ok" to ok,
+            )
+        } catch (t: Throwable) {
+            Logx.w(LogTags.NAV_UI, "画中画双指手势构建/派发失败", t, "display" to id)
+        }
+    }
+
+    private fun virtualSize(): Pair<Int, Int> {
+        val dw = virtualWidth().takeIf { it > 0 } ?: view.width.coerceAtLeast(1)
+        val dh = virtualHeight().takeIf { it > 0 } ?: view.height.coerceAtLeast(1)
+        return dw.coerceAtLeast(1) to dh.coerceAtLeast(1)
+    }
+
+    private fun mapVirtual(p: PointF, dw: Int, dh: Int): PointF {
+        val sx = if (view.width > 0) dw.toFloat() / view.width else 1f
+        val sy = if (view.height > 0) dh.toFloat() / view.height else 1f
+        val maxX = (dw - 1).coerceAtLeast(0).toFloat()
+        val maxY = (dh - 1).coerceAtLeast(0).toFloat()
+        val x = (p.x * sx).let { if (it.isFinite()) it else 0f }.coerceIn(0f, maxX)
+        val y = (p.y * sy).let { if (it.isFinite()) it else 0f }.coerceIn(0f, maxY)
+        return PointF(x, y)
+    }
+
+    private fun tinyStep(p: PointF, dw: Int, dh: Int): PointF {
+        val maxX = (dw - 1).coerceAtLeast(0).toFloat()
+        val maxY = (dh - 1).coerceAtLeast(0).toFloat()
+        return if (p.x + 0.5f <= maxX) {
+            PointF(p.x + 0.5f, p.y)
+        } else if (p.y + 0.5f <= maxY) {
+            PointF(p.x, p.y + 0.5f)
+        } else {
+            PointF(maxX, maxY)
+        }
+    }
+
+    private fun buildStreamPath(
+        rawPoints: List<PointF>,
+        startV: PointF?,
+        dw: Int,
+        dh: Int,
+    ): Pair<Path, PointF>? {
+        if (rawPoints.isEmpty() && startV == null) return null
+        val path = Path()
+        var last: PointF = when {
+            startV != null -> {
+                val maxX = (dw - 1).coerceAtLeast(0).toFloat()
+                val maxY = (dh - 1).coerceAtLeast(0).toFloat()
+                PointF(startV.x.coerceIn(0f, maxX), startV.y.coerceIn(0f, maxY))
+            }
+            else -> mapVirtual(rawPoints.first(), dw, dh)
+        }
+        path.moveTo(last.x, last.y)
+        for (raw in rawPoints) {
+            val v = mapVirtual(raw, dw, dh)
+            if (kotlin.math.hypot((v.x - last.x).toDouble(), (v.y - last.y).toDouble()) >= 0.2) {
+                path.lineTo(v.x, v.y)
+                last = v
+            }
+        }
+        var actualEnd = last
+        val bounds = RectF()
+        path.computeBounds(bounds, true)
+        if (bounds.left == bounds.right && bounds.top == bounds.bottom) {
+            val n = tinyStep(last, dw, dh)
+            path.lineTo(n.x, n.y)
+            actualEnd = n
+        }
+        return path to actualEnd
     }
 
     /**
@@ -895,7 +1157,12 @@ class PipMirrorHost(private val context: Context) {
         }
     }
 
-    private fun densityDpi(): Int = context.resources.displayMetrics.densityDpi
+    /**
+     * 地图画中画虚拟屏密度：主屏 1920×1080 的 85%，让 1246×895 窗口拥有约 1466×1053dp
+     * 的布局空间，高德底部面板/侧栏不会被 895dp 高度截断；像素与触摸坐标仍是 1:1。
+     */
+    private fun densityDpi(): Int =
+        (context.resources.displayMetrics.densityDpi * 0.85f).toInt().coerceAtLeast(120)
 
     private companion object {
         /** `DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC`。 */

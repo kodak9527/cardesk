@@ -77,6 +77,8 @@ abstract class DialogSheet(
         backdrop = OverlayBackdrop(context).apply {
             palette = pal
             withScrim = true
+            isClickable = true
+            setOnClickListener { onClose?.invoke() }
         }
         addView(backdrop, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         sheet = FrameLayout(context).apply {

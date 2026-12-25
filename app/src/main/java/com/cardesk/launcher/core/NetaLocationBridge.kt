@@ -81,6 +81,10 @@ object NetaLocationBridge {
     private var lastNmeaOpenLogElapsed = NEVER
     private var lastNmeaInjectLogElapsed = NEVER
     private var bootstrapTried = false
+    @Volatile private var lastBootstrapInjectElapsed = NEVER
+    @Volatile private var seededSystemLat = Double.NaN
+    @Volatile private var seededSystemLon = Double.NaN
+    @Volatile private var seededSystemAccuracy = 50f
     private var nmeaOpenLogged = false
     private var nmeaFirstFixLogged = false
     private var cacheFirstFixLogged = false
@@ -257,26 +261,93 @@ object NetaLocationBridge {
         return null
     }
 
+    /**
+     * 原厂缓存读不到（文件属 system:system，CarDesk uid 无法穿透）且室内 GNSS 无有效 GGA 时，
+     * 用替换 gps provider 之前抓到的系统 lastKnownLocation / 上次注入坐标周期性刷新定位。
+     * 若完全不注入，Amap 只能拿到几十分钟前的旧 fix 或干脆长时间无新位置。
+     */
     private fun maybeBootstrap(ctx: Context) {
-        if (bootstrapTried) return
-        bootstrapTried = true
-        if (lastInjectElapsed != NEVER) return
-        val prefs = appPrefs ?: Prefs(ctx).also { appPrefs = it }
-        val lat = prefs.weatherFixLat.toDouble()
-        val lon = prefs.weatherFixLon.toDouble()
-        val time = prefs.weatherFixTime
-        if (!NetaLocationParsers.isValidLatLon(lat, lon) || time <= 0L) return
-        val age = System.currentTimeMillis() - time
-        if (age < 0L || age > PERSISTED_FIX_MAX_AGE_MS) return
-        if (injectFix("persisted", lat, lon, BOOTSTRAP_ACCURACY_M, System.currentTimeMillis(), sourceTimeMs = time)) {
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (lastBootstrapInjectElapsed != NEVER && nowElapsed - lastBootstrapInjectElapsed < CACHE_REFRESH_MS) return
+        if (lastInjectElapsed != NEVER && nowElapsed - lastInjectElapsed < CACHE_REFRESH_MS) return
+        seedSystemLastKnownIfNeeded(ctx)
+        var source = "system-last-known"
+        var lat = seededSystemLat
+        var lon = seededSystemLon
+        var accuracy = seededSystemAccuracy
+        var sourceTime = 0L
+        if (!NetaLocationParsers.isValidLatLon(lat, lon) &&
+            NetaLocationParsers.isValidLatLon(lastInjectedLat, lastInjectedLon)
+        ) {
+            source = "last-injected"
+            lat = lastInjectedLat
+            lon = lastInjectedLon
+            accuracy = 25f
+        }
+        if (!NetaLocationParsers.isValidLatLon(lat, lon)) {
+            val prefs = appPrefs ?: Prefs(ctx).also { appPrefs = it }
+            val pLat = prefs.weatherFixLat.toDouble()
+            val pLon = prefs.weatherFixLon.toDouble()
+            val time = prefs.weatherFixTime
+            val age = System.currentTimeMillis() - time
+            if (NetaLocationParsers.isValidLatLon(pLat, pLon) && time > 0L && age in 0L..PERSISTED_FIX_MAX_AGE_MS) {
+                source = "persisted"
+                lat = pLat
+                lon = pLon
+                accuracy = BOOTSTRAP_ACCURACY_M
+                sourceTime = time
+            }
+        }
+        if (!NetaLocationParsers.isValidLatLon(lat, lon)) return
+        lastBootstrapInjectElapsed = nowElapsed
+        if (injectFix(
+                source = source,
+                lat = lat,
+                lon = lon,
+                accuracy = accuracy,
+                timeMs = System.currentTimeMillis(),
+                sourceTimeMs = sourceTime.takeIf { it > 0L },
+            )
+        ) {
+            if (!bootstrapTried) {
+                bootstrapTried = true
+                Logx.i(
+                    TAG,
+                    "原厂缓存/NMEA 暂不可用，使用系统最后定位兜底",
+                    "source" to source,
+                    "lat" to lat,
+                    "lon" to lon,
+                    "accuracy" to accuracy,
+                )
+            }
+        }
+    }
+
+    /** 在 gps provider 被测试 provider 替换前，先收下系统当前最后一次有效定位作为兜底。 */
+    private fun seedSystemLastKnownIfNeeded(ctx: Context) {
+        if (NetaLocationParsers.isValidLatLon(seededSystemLat, seededSystemLon)) return
+        val lm = runCatching {
+            ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        }.getOrNull() ?: return
+        for (provider in listOf(GPS, "fused", "network")) {
+            val loc = runCatching { lm.getLastKnownLocation(provider) }.getOrNull() ?: continue
+            val lat = loc.latitude
+            val lon = loc.longitude
+            if (!NetaLocationParsers.isValidLatLon(lat, lon)) continue
+            // 实时 NMEA 已经拿到有效 fix 时，不再用旧 lastKnown 覆盖。
+            if (lastNmeaFixElapsed != NEVER && SystemClock.elapsedRealtime() - lastNmeaFixElapsed < NMEA_FRESH_MS) return
+            seededSystemLat = lat
+            seededSystemLon = lon
+            seededSystemAccuracy = loc.accuracy.takeIf { it in 3f..100f } ?: 25f
             Logx.i(
                 TAG,
-                "原厂缓存/NMEA 暂不可用，先用持久定位兜底",
+                "已缓存系统最后定位",
+                "provider" to provider,
                 "lat" to lat,
                 "lon" to lon,
-                "ageMs" to age,
-                "accuracy" to BOOTSTRAP_ACCURACY_M,
+                "accuracy" to loc.accuracy,
             )
+            return
         }
     }
 
@@ -446,7 +517,12 @@ object NetaLocationBridge {
                     providerReady = true
                     Logx.i(TAG, "系统 gps 测试 Provider 已就绪")
                 } catch (t: Throwable) {
-                    Logx.w(TAG, "注册系统 gps 测试 Provider 失败", t)
+                    val hint = if (t is SecurityException) {
+                        "需要一次性授权: adb shell appops set com.cardesk.netal android:mock_location allow"
+                    } else {
+                        "系统 gps provider 可能已存在或权限不足"
+                    }
+                    Logx.w(TAG, "注册系统 gps 测试 Provider 失败", t, "hint" to hint)
                 }
             }
             if (!providerReady) return null
@@ -482,6 +558,13 @@ object NetaLocationBridge {
                 if (altitudeM != null && altitudeM.isFinite()) altitude = altitudeM
                 if (speedMps != null && speedMps.isFinite()) speed = speedMps.coerceAtLeast(0f)
                 if (bearingDeg != null && bearingDeg.isFinite()) bearing = ((bearingDeg % 360f) + 360f) % 360f
+                // 高德会参考卫星数与载噪比做“定位问题诊断”；测试 provider 默认不带 extras，
+                // 这里补充合理 GNSS 状态，避免已经注入有效坐标仍被当成无星定位。
+                extras = android.os.Bundle().apply {
+                    putInt("satellites", 12)
+                    putFloat("maxCn0", 44f)
+                    putFloat("meanCn0", 34f)
+                }
             }
             return try {
                 lm.setTestProviderLocation(GPS, location)

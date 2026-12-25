@@ -28,8 +28,8 @@ data class HvacState(
     val seatMassageDriver: Int = 0,
     val seatMassagePassenger: Int = 0,
     /** 1=低，2=中，3=高。 */
-    val seatMassageLevelDriver: Int = 2,
-    val seatMassageLevelPassenger: Int = 2,
+    val seatMassageLevelDriver: Int = 0,
+    val seatMassageLevelPassenger: Int = 0,
 ) {
     fun tempOf(zone: Int): Float =
         if (zone == HvacIds.ZONE_DRIVER) tempDriver else tempPassenger

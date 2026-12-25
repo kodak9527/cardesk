@@ -914,6 +914,11 @@ class MainActivity : Activity() {
         // 用户可能刚在系统设置里授了悬浮窗权限（pageDock 引导跳转），
         // 回到桌面时补一次启动；没有开关 / 没授权时 ensureStarted 自己会退。
         ensureGlobalDockStarted()
+        if (applicationContext.packageName == "com.cardesk.netal") {
+            runCatching {
+                com.cardesk.launcher.core.dock.NetaDockAccessibilityService.ensureConnectedSoon(applicationContext)
+            }
+        }
     }
 
     /**

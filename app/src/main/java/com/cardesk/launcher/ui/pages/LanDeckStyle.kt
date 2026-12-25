@@ -546,6 +546,34 @@ internal object LanIcons {
                     lineTo(x(7f), y(20f)); lineTo(x(17f), y(20f)); lineTo(x(14f), y(9f)); lineTo(x(11.5f), y(12f))
                 }
             }
+            "settings" -> {
+                canvas.drawCircle(x(12f), y(12f), 3.2f * k, p)
+                canvas.drawCircle(x(12f), y(12f), 7.2f * k, p)
+                for (i in 0 until 8) {
+                    val a = Math.toRadians(i * 45.0)
+                    val c = kotlin.math.cos(a).toFloat()
+                    val s = kotlin.math.sin(a).toFloat()
+                    canvas.drawLine(x(12f + c * 7.2f), y(12f + s * 7.2f), x(12f + c * 9.5f), y(12f + s * 9.5f), p)
+                }
+            }
+            "window" -> {
+                canvas.drawRoundRect(RectF(x(4f), y(5f), x(20f), y(19f)), 2.5f * k, 2.5f * k, p)
+                path {
+                    moveTo(x(12f), y(5f)); lineTo(x(12f), y(19f))
+                    moveTo(x(4f), y(12f)); lineTo(x(20f), y(12f))
+                }
+            }
+            "defrostRear" -> {
+                canvas.drawRoundRect(RectF(x(4f), y(5f), x(20f), y(18f)), 2.5f * k, 2.5f * k, p)
+                path {
+                    moveTo(x(7f), y(8.5f)); lineTo(x(17f), y(8.5f))
+                    moveTo(x(7f), y(12f)); lineTo(x(17f), y(12f))
+                    moveTo(x(7f), y(15.5f)); lineTo(x(17f), y(15.5f))
+                    moveTo(x(9f), y(20.5f)); lineTo(x(9.8f), y(18.2f))
+                    moveTo(x(12f), y(20.5f)); lineTo(x(12.8f), y(18.2f))
+                    moveTo(x(15f), y(20.5f)); lineTo(x(15.8f), y(18.2f))
+                }
+            }
             else -> {
                 canvas.drawCircle(x(12f), y(12f), 8f * k, p)
             }

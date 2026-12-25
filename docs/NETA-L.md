@@ -7,7 +7,7 @@ Windows 工程根目录执行以下命令。需要 JDK 17、Android SDK 35、Bui
     powershell -ExecutionPolicy Bypass -File tools/build_netal.ps1
     powershell -ExecutionPolicy Bypass -File tools/netal-test/run.ps1
 
-安装 app/build/netalFull/CarDesk-NetaL-Desktop-2.1.11.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
+安装 app/build/netalFull/CarDesk-NetaL-Desktop-2.1.12.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
 
 ## 1.8.0 参考 uni-launcher-neta 的特权能力适配
 
@@ -163,6 +163,22 @@ adb -s 10.0.0.2:15555 reboot
 - WiFi 页：开关 WiFi（`OVERRIDE_WIFI_CONFIG/NETWORK_SETTINGS`）、扫描附近网络、已保存网络直接连接/断开、未保存加密网络在弹窗内输入密码后默认 WPA/WPA2 连接，页面底部含个人热点开关；
 - 新增 `ConnectivityController` 统一封装蓝牙 / WiFi 系统服务调用；`privapp-permissions-com.cardesk.netal.xml` 同步补充 `BLUETOOTH_PRIVILEGED`、`NETWORK_SETTINGS`、`OVERRIDE_WIFI_CONFIG`，AndroidManifest 补充 `BLUETOOTH_ADMIN` 等权限；
 - 版本：`1.8.5-netaL`（versionCode `5018`）。车机离线，实车开关与连接效果待上线后复核。
+
+## 2.1.12 实车体验问题集中修复（顶栏 / Dock / 空调 / 定位 / 地图触摸）
+
+- **油箱锁**：实车属性 `HZ_OIL_CAP` 0=锁止、1=解锁；修正 `NetaLGateway.oilCapLocked/setOilCapLocked` 取反，亮起表示已解锁/油箱盖可开，熄灭表示锁止。
+- **重复入口**：右下 Dock 移除与左侧 P 挡卡重复的后视镜/尾门/油箱锁，以及过大的“氛围灯 / 舒适 / 能量中心”纯文字列；改为展示 `SceneQuickControls` 中用户配置的 1~4 个快捷车控图标（图标 + 小标签 + 激活高亮），点按执行同一套快捷车控；控制中心弹窗文案同步改为“显示在首页右下 Dock 中”。
+- **设置键与顶栏**：顶栏右侧新增齿轮设置按钮；夜视镜/安全带图标点击提示；灯光、驾驶辅助、时钟、麦克风、音量、无线充电、通知各有独立反馈，不再乱跳车况页；电池图标内直接显示当前电量百分比（75 等）。
+- **Wi-Fi/蓝牙**：Wi-Fi 已连接改用 `ConnectivityManager.getNetworkCapabilities(activeNetwork)` 的 TRANSPORT_WIFI 判定，仅开启未连接不再显示为已连接；未连接/未开启状态进一步弱化颜色。`LauncherView` 缓存最近一次状态快照并在换肤重建后回灌 `statusBar/navPage`，修复手动切日夜后 Wi-Fi/蓝牙变未知态。
+- **蓝牙音乐**：蓝牙媒体不再套用“上一首稳定优先”拦截，标题变化（同歌手换歌/歌手为空）即时生效；`refresh()` 以 `MusicController.track` 为权威源。
+- **空调按摩**：实车按摩强度 `0x25400570`（4=关闭、1..3 档），界面改为单个“按摩”胶囊 + 三格档位条，与加热/通风一致；`cycleSeatMassage` 按 关→1→2→3→关 循环，修复默认显示“按摩3 强度中”。
+- **网络弹窗**：`DialogSheet` 遮罩背景可点击，点击弹窗外任意区域即关闭（所有同基类弹窗生效）。
+- **定位桥接**：`INSTALL_LOCATION_PROVIDER` 已授权但 `addTestProvider("gps")` 还受 `android:mock_location` appop 限制；安装/直装脚本增加 `appops set com.cardesk.netal android:mock_location allow`。桥接先缓存系统 `lastKnownLocation`，替换测试 gps provider 后周期性注入当前时间戳位置（含卫星数/载噪比 extras）；室内无 GNSS fix 时高德也能稳定拿到新位置，“定位问题诊断”不再出现。
+- **地图触摸**：修复手势路径负数坐标导致 `GestureDescription` 抛 `Path bounds must not be negative` 崩溃；单指拖动改为 `StrokeDescription.continueStroke` 连续流式手势（按触摸事件时间分块 16~48ms 连续派发），点击缩短为 40ms；双指缩放也做坐标裁剪与异常保护。
+- **地图裁切**：画中画虚拟屏密度调整为原密度 85%（160→136dpi），1246×895 窗口获得约 1466×1053dp 布局空间，高德底部面板/左下角内容不再被 895dp 高度截断。
+- **无障碍服务自愈**：进程更新/被强杀后系统会把 `NetaDockAccessibilityService` 标记 crashed 并不再重绑；启动 1.8s 未连接时自动把本组件从安全设置中移除再写回（保留其它无障碍服务），恢复画中画手势。
+- **安装方式**：`tools/push_netal_system_app.ps1 -Direct` 走 `adb install -r` 直接覆盖更新，无需重启；只有脚本直接写 `/system/priv-app` 时才需要重启。在线更新同样走 PackageInstaller，无需重启。
+- 版本：`2.1.12-netaL`（versionCode `5039`）。
 
 ## 2.1.11 彻底禁用哪吒 L 旧 CarDesk 桌面 Dock
 
@@ -449,5 +465,5 @@ adb -s 10.0.0.2:15555 shell pm enable com.aispeech.lyra.view
 ## 1.7.3 应用名与 APK 命名
 
 - 哪吒 L 专用构建的应用显示名改为 **CarDesk 哪吒L桌面**（`tools/build_netal.ps1` 生成 Manifest 时替换 label，不改动原版资源共享的 `strings.xml`）。
-- APK 输出文件改为 `app/build/netalFull/CarDesk-NetaL-Desktop-<版本>.apk`，当前为 `CarDesk-NetaL-Desktop-2.1.11.apk`；版本号 `2.1.11-netaL`（versionCode 5038）。
+- APK 输出文件改为 `app/build/netalFull/CarDesk-NetaL-Desktop-<版本>.apk`，当前为 `CarDesk-NetaL-Desktop-2.1.12.apk`；版本号 `2.1.12-netaL`（versionCode 5039）。
 - README 顶部补充哪吒 L 适配版说明、构建命令、截图与已知限制；截图存放于 `docs/neta-l/`。

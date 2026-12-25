@@ -1251,6 +1251,8 @@ class NavPage(context: Context, private var pal: Palette) : FrameLayout(context)
         syncLanDeck()
     }
 
+    fun lanDeckState(): LanDeckState = lanDeck?.currentState ?: LanDeckState()
+
     fun syncLanDeck() {
         val deck = lanDeck ?: return
         val info = idealInfo
@@ -1284,7 +1286,7 @@ class NavPage(context: Context, private var pal: Palette) : FrameLayout(context)
                 rangeKm = range,
                 electricKm = energy?.electricKm,
                 fuelKm = energy?.fuelKm,
-                batteryPct = energy?.batteryPct ?: info?.fuelPercent,
+                batteryPct = energy?.batteryPct,
                 fuelPct = energy?.fuelPct ?: info?.fuelPercent,
                 city = idealCity,
                 sky = idealSky,
@@ -1304,8 +1306,12 @@ class NavPage(context: Context, private var pal: Palette) : FrameLayout(context)
                 tempRight = hvac?.tempPassenger ?: 23.5f,
                 seatHeatDriver = hvac?.seatHeatDriver ?: 0,
                 seatVentDriver = hvac?.seatVentDriver ?: 0,
-                seatMassageDriver = hvac?.seatMassageDriver ?: 0,
+                seatHeatPassenger = hvac?.seatHeatPassenger ?: 0,
+                seatVentPassenger = hvac?.seatVentPassenger ?: 0,
+                seatMassageDriver = if ((hvac?.seatMassageLevelDriver ?: 0) > 0) 1 else 0,
                 defrostFront = hvac?.defrostFront == true,
+                defrostRear = hvac?.defrostRear == true,
+                quickControls = com.cardesk.launcher.core.SceneQuickControls.PrefsStore(prefs).load(),
                 trunkOpen = info?.netaTrunkOpen,
                 oilCapLocked = info?.netaOilCapLocked,
                 mirrorFolded = info?.netaMirrorFolded,

@@ -47,7 +47,7 @@ class SceneQuickControlsDialog(
         place(
             Ui.text(
                 context,
-                "支持自定义 ${SceneQuickControls.MIN_SLOTS}~${SceneQuickControls.MAX_SLOTS} 个一键车控显示在桌面「快捷车控」卡片中。" +
+                "支持自定义 ${SceneQuickControls.MIN_SLOTS}~${SceneQuickControls.MAX_SLOTS} 个一键车控显示在首页右下 Dock 中。" +
                     "右侧勾选增删，左侧 ↑ / ↓ 自由排序。",
                 19f,
                 pal.textFaint,

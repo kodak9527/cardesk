@@ -448,9 +448,22 @@ class SystemStatusSampler(private val context: Context) {
             context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
         }.getOrNull()
         val enabled = runCatching { wm?.isWifiEnabled == true }.getOrDefault(false)
+        // 只认「当前活动网络确实是 Wi-Fi」：仅打开开关但实际走以太网/蜂窝时不能算已连接。
         val connected = runCatching {
+            if (!enabled) return@runCatching false
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            cm?.getNetworkInfo(ConnectivityManager.TYPE_WIFI)?.isConnected == true
+                ?: return@runCatching false
+            val active = cm.activeNetwork
+            val activeCaps = if (active != null) cm.getNetworkCapabilities(active) else null
+            if (activeCaps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true) {
+                return@runCatching true
+            }
+            // 车机默认路由常是有线/蜂窝；Wi-Fi 已连上但不走默认路由时 activeNetwork 不是它，
+            // 需要再扫一遍全部网络里是否存在已连接的 Wi-Fi transport。
+            cm.allNetworks.any { net ->
+                cm.getNetworkCapabilities(net)
+                    ?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
+            }
         }.getOrDefault(false)
         if (!connected) {
             return WifiRead(known = true, enabled = enabled, connected = false, level = SystemStatusPolicy.LEVEL_UNKNOWN)

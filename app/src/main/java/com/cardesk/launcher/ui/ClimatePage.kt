@@ -271,24 +271,16 @@ class ClimatePage(context: Context, private val pal: Palette) : FrameLayout(cont
         card.addView(vent, lp(rowX + SEAT_W + SEAT_GAP, SEAT_TOP, SEAT_W, SEAT_H))
         if (context.packageName == "com.cardesk.netal") {
             val massageKey = if (driver) "massageL" else "massageR"
-            val levelKey = if (driver) "massageLevelL" else "massageLevelR"
             val massage = pillChip("按摩", 16f).apply {
+                showLevel = true
                 setOnClickListener {
                     VehicleController.cycleSeatMassage(zone)
                     refresh()
                 }
             }
-            val level = pillChip("强度", 16f).apply {
-                setOnClickListener {
-                    VehicleController.cycleSeatMassageLevel(zone)
-                    refresh()
-                }
-            }
             seatChips[massageKey] = massage
-            seatChips[levelKey] = level
             val massageTop = SEAT_TOP + SEAT_H + SEAT_GAP
             card.addView(massage, lp(rowX, massageTop, SEAT_W, SEAT_H))
-            card.addView(level, lp(rowX + SEAT_W + SEAT_GAP, massageTop, SEAT_W, SEAT_H))
         }
     }
 
@@ -470,18 +462,15 @@ class ClimatePage(context: Context, private val pal: Palette) : FrameLayout(cont
         seatChips["seatVL"]?.let { bindChip(it, "通风", s.seatVentDriver > 0); it.level = s.seatVentDriver }
         seatChips["seatHR"]?.let { bindChip(it, "加热", s.seatHeatPassenger > 0); it.level = s.seatHeatPassenger }
         seatChips["seatVR"]?.let { bindChip(it, "通风", s.seatVentPassenger > 0); it.level = s.seatVentPassenger }
-        bindMassageChip("massageL", "massageLevelL", s.seatMassageDriver, s.seatMassageLevelDriver)
-        bindMassageChip("massageR", "massageLevelR", s.seatMassagePassenger, s.seatMassageLevelPassenger)
+        bindMassageChip("massageL", s.seatMassageLevelDriver)
+        bindMassageChip("massageR", s.seatMassageLevelPassenger)
     }
 
-    private fun bindMassageChip(massageKey: String, levelKey: String, mode: Int, level: Int) {
-        val on = mode > 0
+    private fun bindMassageChip(massageKey: String, level: Int) {
+        val lv = level.coerceIn(0, 3)
         seatChips[massageKey]?.let {
-            bindChip(it, if (on) "按摩$mode" else "按摩", on)
-        }
-        seatChips[levelKey]?.let {
-            val levelText = when (level) { 1 -> "低"; 2 -> "中"; 3 -> "高"; else -> "中" }
-            bindChip(it, if (on) "强度$levelText" else "强度", on)
+            bindChip(it, "按摩", lv > 0)
+            it.level = lv
         }
     }
 

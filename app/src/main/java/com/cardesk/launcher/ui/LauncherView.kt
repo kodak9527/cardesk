@@ -665,6 +665,7 @@ class LauncherView(context: Context) : FrameLayout(context) {
      * 按 [com.cardesk.launcher.core.SystemStatusPolicy] 算成图标槽喂给状态栏。
      */
     private var systemStatusSampler: com.cardesk.launcher.ui.shell.SystemStatusSampler? = null
+    private var lastSystemStatus: com.cardesk.launcher.core.SystemStatusPolicy.Snapshot? = null
 
     /**
      * 高德广播过来的日夜状态（null = 还没收到过高德的信号）。
@@ -2060,6 +2061,15 @@ class LauncherView(context: Context) : FrameLayout(context) {
         }
         mark("build:showPage")
         refresh()
+        // 换肤/重建会新建 statusBar 与 navPage；采样器只在“变化”时回调，
+        // 这里必须把最近一次快照重新灌回，否则手动切日夜后 Wi-Fi/蓝牙会掉成未知态。
+        lastSystemStatus?.let { snap ->
+            if (::statusBar.isInitialized) statusBar.systemStatus = snap
+            if (::navPage.isInitialized) {
+                navPage.linkSnapshot = snap
+                navPage.syncLanDeck()
+            }
+        }
         mark("build:refresh")
         // 第五十六轮：启动就把「沉浸系统导航栏」写进 `policy_control` ——
         // 否则系统自带 Dock 平时还是那个状态，点桌面 Dock 就会把它唤出来。
@@ -4287,8 +4297,19 @@ fun toggleCam360() {
     /** 打开桌面「快捷车控」卡片自定义编辑面板（19 项一键车控自由勾选与排序）。 */
     private fun handleLanAction(key: String) {
         Logx.i(LogTags.APP, "岚境主屏操作", "key" to key)
+        if (key.startsWith("quick:")) {
+            executeSceneQuickControl(key.removePrefix("quick:"))
+            refresh()
+            return
+        }
         when (key) {
-            "lights", "assist" -> openVehiclePage()
+            "lights" -> toast("灯光控制请使用方向盘灯光拨杆")
+            "assist" -> {
+                val st = if (::navPage.isInitialized) navPage.lanDeckState() else null
+                toast(st?.assistLabel ?: "驾驶辅助")
+            }
+            "belt" -> toast("请系好安全带")
+            "settings" -> showSettings()
             "energy" -> {
                 if (context.applicationContext.packageName == "com.cardesk.netal") {
                     openEnergyPage()
@@ -4296,7 +4317,7 @@ fun toggleCam360() {
                     openVehiclePage()
                 }
             }
-            "voice" -> toast("语音助手：请直接说“你好，哪吒”")
+            "voice", "mic" -> toast("语音助手：请直接说“你好，哪吒”")
             "volume" -> {
                 runCatching {
                     val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return@runCatching
@@ -4306,6 +4327,7 @@ fun toggleCam360() {
                         if (muted) android.media.AudioManager.ADJUST_UNMUTE else android.media.AudioManager.ADJUST_MUTE,
                         0,
                     )
+                    toast(if (muted) "媒体音量已恢复" else "媒体已静音")
                 }.onFailure { toast("音量调节不可用") }
             }
             "bt" -> showNetworkDialog(com.cardesk.launcher.ui.dialogs.NetworkControlDialog.Tab.BLUETOOTH)
@@ -4323,7 +4345,8 @@ fun toggleCam360() {
                     else -> "待机"
                 }
             )
-            "clock", "console", "dock_console" -> showSceneQuickControls()
+            "clock" -> toast("${navPage.lanDeckState().dateText} ${navPage.lanDeckState().clock}".trim())
+            "console", "dock_console" -> showSceneQuickControls()
             "map_search", "map_idle", "map_nav", "map_open" -> openNetaMap()
             "map_fullscreen", "dock_map", "map_summary" -> togglePipFullscreen()
             "map_pick" -> if (isNetaVehicle() && !hasNetaSystemPrivilege()) openNetaMap() else showPipPicker(false)
@@ -7277,6 +7300,7 @@ fun toggleCam360() {
         val sampler = com.cardesk.launcher.ui.shell.SystemStatusSampler(context)
         systemStatusSampler = sampler
         sampler.start { snapshot ->
+            lastSystemStatus = snapshot
             if (!::statusBar.isInitialized) return@start
             statusBar.systemStatus = snapshot
             if (::navPage.isInitialized) {
@@ -7322,7 +7346,8 @@ fun toggleCam360() {
         statusBar.rangeText = if (info.rangeKm >= 0) "${info.rangeKm} km" else ""
         // 燃油百分比没有车端数据源，交给状态栏自己显示默认值 `--%`
 
-        val track = mediaTrack
+        val track = com.cardesk.launcher.core.media.MusicController.get().track ?: mediaTrack
+        mediaTrack = track
         playing = track?.playing ?: false
         val sourceLabel = currentSourceLabel(track)
         scenePage.mediaTitle = track?.title?.ifBlank { "暂无播放" } ?: "暂无播放"
@@ -7499,7 +7524,9 @@ fun toggleCam360() {
             0f
         }
         navPage.progress = progress
-        if (::statusBar.isInitialized) navPage.linkSnapshot = statusBar.systemStatus
+        if (::navPage.isInitialized) {
+            navPage.linkSnapshot = lastSystemStatus ?: if (::statusBar.isInitialized) statusBar.systemStatus else navPage.linkSnapshot
+        }
         navPage.syncLanDeck()
         dock.bindMedia(
             track?.title?.ifBlank { "暂无播放" } ?: "暂无播放",
@@ -8037,7 +8064,7 @@ fun toggleCam360() {
 
     private val mediaListener = object : MusicController.Listener {
         override fun onMediaChanged(track: TrackInfo?) {
-            mediaTrack = track
+            mediaTrack = MusicController.get().track ?: track
             refresh()
         }
         override fun onLyricChanged(timeline: LyricTimeline?, index: Int, wipe: Float) {

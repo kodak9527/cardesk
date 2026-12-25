@@ -17,6 +17,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import com.cardesk.launcher.core.Design
+import com.cardesk.launcher.core.SceneQuickControls
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -175,6 +176,7 @@ internal class LanTopBarView(context: Context) : LanBaseView(context, 1600f, 46f
         if (state.gear == "P") {
             LanIcons.draw(canvas, "park", x + 11f, cy, 22f, s.danger, 2f)
             LanIcons.draw(canvas, "belt", x + 34f, cy, 22f, s.danger, 2f)
+            hit("belt", x + 22f, 0f, 26f, 46f)
             x += 54f
         }
         hit("lights", x, 0f, 40f, 46f)
@@ -186,26 +188,26 @@ internal class LanTopBarView(context: Context) : LanBaseView(context, 1600f, 46f
             x += 44f
         }
         if (state.electricKm != null || state.fuelKm != null) {
-            val pillW = 244f
-            val energyRect = RectF(x, 5f, x + pillW, 41f)
-            hit("energy", x, 2f, pillW, 42f)
+            val pillW = 264f
+            val energyRect = RectF(x, 3f, x + pillW, 43f)
+            hit("energy", x, 2f, pillW, 44f)
             LanDraw.pill(canvas, energyRect, s.subtle)
-            drawBattery(canvas, x + 10f, 16f, s)
+            drawBattery(canvas, x + 10f, 12f, s)
             val rangePaint = LanDraw.text(17f, s.text, medium = true)
             val eText = state.electricKm?.let { "电 $it km" } ?: "电 --"
-            canvas.drawText(eText, x + 50f, 29f, rangePaint)
-            val fuelX = x + 50f + rangePaint.measureText(eText) + 12f
-            LanIcons.draw(canvas, "fuel", fuelX + 9f, 23f, 21f, s.muted, 1.9f)
+            canvas.drawText(eText, x + 68f, 30f, rangePaint)
+            val fuelX = x + 68f + rangePaint.measureText(eText) + 12f
+            LanIcons.draw(canvas, "fuel", fuelX + 9f, 24f, 21f, s.muted, 1.9f)
             val fText = state.fuelKm?.let { "油 $it km" } ?: "油 --"
-            canvas.drawText(fText, fuelX + 24f, 29f, rangePaint)
+            canvas.drawText(fText, fuelX + 24f, 30f, rangePaint)
         } else {
-            val energyRect = RectF(x, 5f, x + 118f, 41f)
-            hit("energy", x, 2f, 118f, 42f)
+            val energyRect = RectF(x, 3f, x + 136f, 43f)
+            hit("energy", x, 2f, 136f, 44f)
             LanDraw.pill(canvas, energyRect, s.subtle)
-            drawBattery(canvas, x + 10f, 16f, s)
+            drawBattery(canvas, x + 10f, 12f, s)
             val rangePaint = LanDraw.text(18f, s.text, medium = true, mono = true)
             val rangeText = (state.rangeKm?.let { "$it km" } ?: "-- km")
-            canvas.drawText(rangeText, x + 54f, 29f, rangePaint)
+            canvas.drawText(rangeText, x + 68f, 30f, rangePaint)
         }
 
         val clockPaint = LanDraw.text(21f, s.text, medium = true, mono = true)
@@ -223,10 +225,10 @@ internal class LanTopBarView(context: Context) : LanBaseView(context, 1600f, 46f
         canvas.drawText("5G", r - 88f, 28f, netPaint)
         LanIcons.draw(canvas, "signal", r - 58f, cy, 22f, s.text, 2f)
         val wifiColor = when {
-            !state.wifiKnown -> LanDeckStyle.alpha(s.faint, 0.40f)
+            !state.wifiKnown -> LanDeckStyle.alpha(s.faint, 0.30f)
             state.wifiConnected -> s.accent
-            state.wifiEnabled -> s.muted
-            else -> LanDeckStyle.alpha(s.faint, 0.55f)
+            state.wifiEnabled -> LanDeckStyle.alpha(s.muted, 0.62f)
+            else -> LanDeckStyle.alpha(s.faint, 0.38f)
         }
         LanIcons.draw(canvas, "wifi", r - 30f, cy, 22f, wifiColor, 1.9f)
         r -= 94f
@@ -234,10 +236,10 @@ internal class LanTopBarView(context: Context) : LanBaseView(context, 1600f, 46f
         LanIcons.draw(canvas, if (state.night) "sun" else "moon", r - 19f, cy, 23f, s.text, 1.9f)
         r -= 40f
         val btColor = when {
-            !state.btKnown -> LanDeckStyle.alpha(s.faint, 0.40f)
+            !state.btKnown -> LanDeckStyle.alpha(s.faint, 0.30f)
             state.btConnected -> s.accent
-            state.btEnabled -> s.muted
-            else -> LanDeckStyle.alpha(s.faint, 0.55f)
+            state.btEnabled -> LanDeckStyle.alpha(s.muted, 0.62f)
+            else -> LanDeckStyle.alpha(s.faint, 0.38f)
         }
         hit("bt", r - 38f, 0f, 38f, 46f)
         LanIcons.draw(canvas, "bt", r - 19f, cy, 22f, btColor, 1.9f)
@@ -253,6 +255,9 @@ internal class LanTopBarView(context: Context) : LanBaseView(context, 1600f, 46f
         r -= 40f
         hit("bell", r - 38f, 0f, 38f, 46f)
         LanIcons.draw(canvas, "bell", r - 19f, cy, 23f, s.muted, 1.9f)
+        r -= 40f
+        hit("settings", r - 38f, 0f, 38f, 46f)
+        LanIcons.draw(canvas, "settings", r - 19f, cy, 23f, s.muted, 1.8f)
 
         val cx = baseW / 2f
         hit("console", cx - 60f, 0f, 120f, 46f)
@@ -291,11 +296,22 @@ internal class LanTopBarView(context: Context) : LanBaseView(context, 1600f, 46f
     }
 
     private fun drawBattery(canvas: Canvas, x: Float, y: Float, s: LanDeckStyle) {
-        val pct = (state.batteryPct ?: 70).coerceIn(0, 100) / 100f
-        val body = RectF(x, y, x + 32f, y + 15f)
-        canvas.drawRoundRect(body, 4f, 4f, LanDraw.stroke(1.6f).apply { color = s.muted })
-        canvas.drawRoundRect(RectF(x + 2.6f, y + 2.6f, x + 2.6f + 26.8f * pct, y + 12.4f), 2f, 2f, LanDraw.fill().apply { color = s.battery })
-        canvas.drawRoundRect(RectF(x + 33.5f, y + 4.5f, x + 36f, y + 10.5f), 1f, 1f, LanDraw.fill().apply { color = s.muted })
+        val rawPct = state.batteryPct?.coerceIn(0, 100)
+        val ratio = (rawPct ?: 0) / 100f
+        val body = RectF(x, y, x + 50f, y + 22f)
+        canvas.drawRoundRect(body, 5f, 5f, LanDraw.fill().apply { color = LanDeckStyle.alpha(s.battery, 0.16f) })
+        canvas.drawRoundRect(body, 5f, 5f, LanDraw.stroke(1.6f).apply { color = LanDeckStyle.alpha(s.battery, 0.85f) })
+        if (ratio > 0f) {
+            canvas.drawRoundRect(
+                RectF(x + 2.5f, y + 2.5f, x + 2.5f + 45f * ratio, y + 19.5f),
+                3f, 3f, LanDraw.fill().apply { color = LanDeckStyle.alpha(s.battery, 0.45f) },
+            )
+        }
+        canvas.drawRoundRect(RectF(x + 51.5f, y + 7f, x + 54f, y + 15f), 1.2f, 1.2f, LanDraw.fill().apply { color = LanDeckStyle.alpha(s.battery, 0.85f) })
+        val pctText = rawPct?.let { "$it" } ?: "--"
+        val tp = LanDraw.text(12f, s.text, bold = true, mono = true)
+        tp.textAlign = Paint.Align.CENTER
+        canvas.drawText(pctText, body.centerX(), body.centerY() + 4.3f, tp)
     }
 }
 
@@ -424,10 +440,6 @@ internal class LanDockRightView(context: Context) : LanBaseView(context, 1038f, 
         val cy = 44f
         var x = 14f
 
-        hit("mirror", x, 0f, 46f, 88f)
-        LanIcons.draw(canvas, "mirror", x + 22f, cy, 26f, if (state.mirrorFolded == true) s.accent else s.text, 1.9f)
-        x += 52f
-
         hit("temp_minus", x, 0f, 32f, 88f)
         LanIcons.draw(canvas, "chevronLeft", x + 16f, cy, 22f, s.muted, 2f)
         x += 30f
@@ -475,28 +487,52 @@ internal class LanDockRightView(context: Context) : LanBaseView(context, 1038f, 
         LanIcons.draw(canvas, "defrost", x + 28f, cy, 28f, if (state.defrostFront) s.accent else s.text, 1.9f)
         x += 64f
 
-        hit("trunk", x, 0f, 62f, 88f)
-        LanIcons.draw(canvas, "trunk", x + 28f, cy, 28f, if (state.trunkOpen == true) s.warn else s.text, 1.9f)
-        x += 64f
-
-        hit("oil", x, 0f, 62f, 88f)
-        val oilColor = if (state.oilCapLocked == false) s.warn else s.text
-        LanIcons.draw(canvas, "fuel", x + 28f, cy, 28f, oilColor, 1.9f)
-        x += 64f
-
-        val rest = baseW - 12f - x
-        val labels = listOf(
-            Triple("ambient", "氛围灯", state.ambientOn),
-            Triple("drive_mode", state.driveModeLabel.ifBlank { "驾驶模式" }, false),
-            Triple("energy", "能量中心", false),
-        )
-        val colW = rest / labels.size
-        labels.forEachIndexed { i, (key, label, active) ->
+        val quickIds = state.quickControls.take(4)
+        if (quickIds.isEmpty()) {
+            canvas.restore()
+            return
+        }
+        canvas.drawLine(x, 16f, x, baseH - 16f, LanDraw.stroke(1f).apply { color = s.divider })
+        val rest = (baseW - 12f - x).coerceAtLeast(1f)
+        val colW = rest / quickIds.size
+        quickIds.forEachIndexed { i, id ->
             val l = x + i * colW
-            hit(key, l, 0f, colW, 88f)
-            val p = LanDraw.text(20f, if (active) s.accent else s.text, medium = true)
-            canvas.drawText(LanDraw.fitText(label, p, colW - 10f), l + colW / 2f, cy + 7f, p.apply { textAlign = Paint.Align.CENTER })
+            hit("quick:$id", l, 0f, colW, 88f)
+            val v = quickVisual(id, s)
+            val cx = l + colW / 2f
+            LanIcons.draw(canvas, v.icon, cx, 33f, 26f, if (v.active) s.accent else s.text, 1.9f)
+            val lp = LanDraw.text(15f, if (v.active) s.accent else s.muted, medium = true)
+            lp.textAlign = Paint.Align.CENTER
+            canvas.drawText(LanDraw.fitText(v.label, lp, colW - 8f), cx, 67f, lp)
         }
         canvas.restore()
+    }
+
+    private data class QuickVisual(val icon: String, val label: String, val active: Boolean)
+
+    private fun quickVisual(id: String, s: LanDeckStyle): QuickVisual = when (id) {
+        SceneQuickControls.SEAT_HEAT_DRIVER -> QuickVisual("seat", "主驾加热", state.seatHeatDriver > 0)
+        SceneQuickControls.SEAT_VENT_DRIVER -> QuickVisual("seat", "主驾通风", state.seatVentDriver > 0)
+        SceneQuickControls.SEAT_HEAT_PASSENGER -> QuickVisual("seat", "副驾加热", state.seatHeatPassenger > 0)
+        SceneQuickControls.SEAT_VENT_PASSENGER -> QuickVisual("seat", "副驾通风", state.seatVentPassenger > 0)
+        SceneQuickControls.MAX_FAN -> QuickVisual("fan", "最大风量", false)
+        SceneQuickControls.HVAC_POWER -> QuickVisual("fan", "空调电源", state.acOn)
+        SceneQuickControls.HVAC_AC -> QuickVisual("fan", "A/C 制冷", state.acOn)
+        SceneQuickControls.HVAC_AUTO -> QuickVisual("fan", "AUTO 自动", state.auto)
+        SceneQuickControls.HVAC_CIRC -> QuickVisual("fan", "内外循环", false)
+        SceneQuickControls.DEFROST_FRONT -> QuickVisual("defrost", "前除霜", state.defrostFront)
+        SceneQuickControls.DEFROST_REAR -> QuickVisual("defrostRear", "后除霜", state.defrostRear)
+        SceneQuickControls.HVAC_SYNC -> QuickVisual("fan", "双区同步", false)
+        SceneQuickControls.CAM_360 -> QuickVisual("camera", "360 全景", false)
+        SceneQuickControls.WINDOWS_CLOSE -> QuickVisual("window", "一键关窗", false)
+        SceneQuickControls.WINDOWS_OPEN -> QuickVisual("window", "一键透气", false)
+        SceneQuickControls.ISS_TOGGLE -> QuickVisual("mode", "自动启停", false)
+        SceneQuickControls.MIRROR_FOLD -> QuickVisual("mirror", "后视镜折叠", state.mirrorFolded == true)
+        SceneQuickControls.TRUNK_OPEN -> QuickVisual("trunk", "尾门", state.trunkOpen == true)
+        SceneQuickControls.OIL_CAP_LOCK -> QuickVisual("fuel", "油箱锁", state.oilCapLocked == false)
+        SceneQuickControls.DRIVE_MODE_CYCLE -> QuickVisual("mode", state.driveModeLabel.ifBlank { "驾驶模式" }, false)
+        SceneQuickControls.AMBIENT_TOGGLE -> QuickVisual("ambient", "氛围灯", state.ambientOn)
+        SceneQuickControls.HOTSPOT_TOGGLE -> QuickVisual("wifi", "车载热点", false)
+        else -> QuickVisual("console", "快捷车控", false)
     }
 }

@@ -509,6 +509,7 @@ class LanDeckHomeView(context: Context) : FrameLayout(context) {
     var expanded: Boolean = false
         private set
     private var state = LanDeckState()
+    val currentState: LanDeckState get() = state
 
     init {
         setWillNotDraw(true)

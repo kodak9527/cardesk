@@ -99,6 +99,58 @@ class NetaDockAccessibilityService : AccessibilityService() {
 
         fun isConnected(): Boolean = instance != null
 
+        @Volatile
+        private var reconnectScheduled = false
+        private val reconnectHandler by lazy { Handler(Looper.getMainLooper()) }
+
+        /**
+         * 进程被系统更新/强杀后，AccessibilityManagerService 会把本服务标成 crashed
+         * 并不再自动重绑（画中画触摸会全部失效）。启动后若 1.8s 仍未连上，
+         * 仅把本组件从安全设置里移除再写回，触发系统重新绑定（不影响其它无障碍服务）。
+         */
+        fun ensureConnectedSoon(context: Context) {
+            if (instance != null || reconnectScheduled) return
+            reconnectScheduled = true
+            val app = context.applicationContext
+            reconnectHandler.postDelayed({
+                reconnectScheduled = false
+                if (instance != null) return@postDelayed
+                ensureEnabled(app)
+                if (instance != null) return@postDelayed
+                forceRebind(app)
+            }, 1800L)
+        }
+
+        private fun forceRebind(context: Context) {
+            val resolver = context.contentResolver
+            val self = ComponentName(context, NetaDockAccessibilityService::class.java)
+            val current = Settings.Secure.getString(
+                resolver,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+            ).orEmpty()
+            val entries = current.split(':').filter { it.isNotBlank() }
+            val selfShort = self.flattenToShortString()
+            val others = entries.filter { ComponentName.unflattenFromString(it) != self }
+            if (others.size == entries.size && entries.none { it == selfShort }) return
+            Log.i(TAG, "无障碍服务未连接，触发重新绑定（保留其它服务）")
+            Settings.Secure.putString(
+                resolver,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                others.joinToString(":"),
+            )
+            reconnectHandler.postDelayed({
+                val latest = Settings.Secure.getString(
+                    resolver,
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                ).orEmpty()
+                val latestEntries = latest.split(':').filter { it.isNotBlank() }
+                val already = latestEntries.any { ComponentName.unflattenFromString(it) == self }
+                val next = if (already) latest else (latestEntries + selfShort).joinToString(":")
+                Settings.Secure.putString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, next)
+                Settings.Secure.putInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
+            }, 350L)
+        }
+
         /** 通过无障碍手势向指定显示屏注入触摸（Android 11 无 InputForwarder 时的画中画触摸通路）。 */
         fun dispatchGesture(
             gesture: GestureDescription,

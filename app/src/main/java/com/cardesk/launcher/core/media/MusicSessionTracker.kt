@@ -1523,6 +1523,9 @@ class MusicSessionTracker private constructor() {
         val meta = rec?.effectiveMetadata() ?: c.metadata
         val snapshot = metaSnapshot(meta)
         val pkg = c.packageName.orEmpty()
+        val lowerPkg = pkg.lowercase()
+        val btSource = lowerPkg.contains("bluetooth") || lowerPkg.contains("btmusic") ||
+            lowerPkg.contains("a2dp") || lowerPkg.contains("avrcp") || lowerPkg.contains(".bt.")
         val lyricSource = LyricMatch.isLyricTitleSource(pkg)
 
         val last = current
@@ -1538,14 +1541,28 @@ class MusicSessionTracker private constructor() {
         val artistChanged = artist.isNotEmpty() && lastArtist.isNotEmpty() && artist != lastArtist
         val mediaIdChanged = snapshot.mediaId.isNotEmpty() && lastMediaId.isNotEmpty() &&
             snapshot.mediaId != lastMediaId
+        // 蓝牙 AVRCP 的 DISPLAY_TITLE/TITLE 就是手机当前歌曲名，不应被“上一首稳定优先”卡住：
+        // 旧逻辑只按歌手/mediaId 判换歌，同歌手换歌或歌手为空时新歌名永远被旧标题覆盖。
+        val directBtTitle = if (btSource) {
+            MediaText.resolveTrackName(snapshot, lastTitle, false, true).orEmpty()
+        } else {
+            ""
+        }
+        val btTitleChanged = btSource && directBtTitle.isNotEmpty() && lastTitle.isNotEmpty() &&
+            directBtTitle != lastTitle
         val trackChanged = when {
             durationChanged -> true
+            btSource -> mediaIdChanged || artistChanged || btTitleChanged
             lyricSource -> artistChanged
             else -> mediaIdChanged
         }
         val allowFallback = !lyricSource || trackChanged || lastTitle.isEmpty()
 
-        var title = MediaText.resolveTrackName(snapshot, lastTitle, lyricSource, allowFallback).orEmpty()
+        var title = if (btSource) {
+            directBtTitle.ifEmpty { lastTitle }
+        } else {
+            MediaText.resolveTrackName(snapshot, lastTitle, lyricSource, allowFallback).orEmpty()
+        }
         // 取值链的第一手结果（后面可能被「稳定优先」规则替换，这里留一份用于日志）
         val resolvedTitle = title
         // —— 播放器自报的「当前歌词行」（第七十八轮新增）
@@ -1560,14 +1577,14 @@ class MusicSessionTracker private constructor() {
             pkg = pkg,
         )
         // —— 稳定优先，别让「不稳定标题」顶掉上一首
-        if (lyricSource && lastTitle.isNotEmpty() && !trackChanged && title != lastTitle) {
+        if (lyricSource && !btSource && lastTitle.isNotEmpty() && !trackChanged && title != lastTitle) {
             Logx.d(
                 LogTags.MEDIA, "歌名被上一首覆盖（稳定优先）",
                 "resolved" to title, "use" to lastTitle, "pkg" to pkg,
             )
             title = lastTitle
         }
-        if (lyricSource && MediaText.unstableTitle(title) && lastTitle.isNotEmpty()) {
+        if (lyricSource && !btSource && MediaText.unstableTitle(title) && lastTitle.isNotEmpty()) {
             // 排障场景：歌名显示成了一句歌词（多见于蓝牙 / USB 这类「歌词型来源」）
             Logx.i(
                 LogTags.MEDIA, "不稳定标题被过滤",

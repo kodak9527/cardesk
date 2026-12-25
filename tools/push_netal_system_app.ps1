@@ -1,14 +1,24 @@
 param(
     [string]$Serial = '10.0.0.2:15555',
-    [string]$Apk = ''
+    [string]$Apk = '',
+    [switch]$Direct
 )
 $ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
-if (-not $Apk) { $Apk = 'app\build\netalFull\CarDesk-NetaL-Desktop-2.1.11.apk' }
+if (-not $Apk) { $Apk = 'app\build\netalFull\CarDesk-NetaL-Desktop-2.1.12.apk' }
 if (-not (Test-Path $Apk)) { Write-Host "APK not found: $Apk"; exit 1 }
 $adbDir = if ($env:ANDROID_HOME) { Join-Path $env:ANDROID_HOME 'platform-tools' } else { '' }
 $adb = if ($adbDir -and (Test-Path (Join-Path $adbDir 'adb.exe'))) { Join-Path $adbDir 'adb.exe' } else { 'adb' }
+
+if ($Direct) {
+    Write-Host "Direct package update (no reboot, keeps privileged perms)..."
+    & $adb -s $Serial install -r -d $Apk
+    if ($LASTEXITCODE -ne 0) { Write-Host "Direct install failed"; exit 5 }
+    & $adb -s $Serial shell "appops set com.cardesk.netal android:mock_location allow" | Out-Null
+    Write-Host "Direct install complete. No reboot required."
+    exit 0
+}
 
 $id = (& $adb -s $Serial shell id 2>&1 | Out-String)
 if ($id -notmatch 'uid=0') {
@@ -35,7 +45,9 @@ if ($LASTEXITCODE -ne 0) { Write-Host "push privapp xml failed"; exit 4 }
 & $adb -s $Serial push "system-patch\hiddenapi-package-whitelist-cardesk-netal.xml" "/system/etc/sysconfig/hiddenapi-package-whitelist-cardesk-netal.xml" | Out-Null
 if ($LASTEXITCODE -ne 0) { Write-Host "push hiddenapi xml failed"; exit 4 }
 & $adb -s $Serial shell "chmod 644 /system/priv-app/CarDeskNetaL/CarDesk.apk /system/etc/permissions/privapp-permissions-com.cardesk.netal.xml /system/etc/sysconfig/hiddenapi-package-whitelist-cardesk-netal.xml; restorecon -R /system/priv-app/CarDeskNetaL /system/etc/permissions/privapp-permissions-com.cardesk.netal.xml /system/etc/sysconfig/hiddenapi-package-whitelist-cardesk-netal.xml 2>/dev/null; sync"
+& $adb -s $Serial shell "appops set com.cardesk.netal android:mock_location allow" | Out-Null
 Write-Host "System files written. Reboot the head unit, then grant runtime permissions:"
+Write-Host "  adb -s $Serial shell appops set com.cardesk.netal android:mock_location allow"
 Write-Host "  adb -s $Serial shell pm grant --user 0 com.cardesk.netal android.permission.DUMP"
 Write-Host "  adb -s $Serial shell pm grant --user 0 com.cardesk.netal android.permission.RECORD_AUDIO"
 Write-Host "  adb -s $Serial shell appops set com.cardesk.netal SYSTEM_ALERT_WINDOW allow"
