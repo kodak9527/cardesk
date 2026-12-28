@@ -813,22 +813,26 @@ class PipMirrorHost(private val context: Context) {
     }
 
     private fun mapVirtual(p: PointF, dw: Int, dh: Int): PointF {
-        val sx = if (view.width > 0) dw.toFloat() / view.width else 1f
-        val sy = if (view.height > 0) dh.toFloat() / view.height else 1f
-        val maxX = (dw - 1).coerceAtLeast(0).toFloat()
-        val maxY = (dh - 1).coerceAtLeast(0).toFloat()
-        val x = (p.x * sx).let { if (it.isFinite()) it else 0f }.coerceIn(0f, maxX)
-        val y = (p.y * sy).let { if (it.isFinite()) it else 0f }.coerceIn(0f, maxY)
-        return PointF(x, y)
+        val mapped = PipGestureGeometry.mapToDisplay(
+            viewX = p.x,
+            viewY = p.y,
+            viewW = view.width,
+            viewH = view.height,
+            displayW = dw,
+            displayH = dh,
+        )
+        return PointF(mapped[0], mapped[1])
     }
 
     private fun tinyStep(p: PointF, dw: Int, dh: Int): PointF {
         val maxX = (dw - 1).coerceAtLeast(0).toFloat()
         val maxY = (dh - 1).coerceAtLeast(0).toFloat()
-        return if (p.x + 0.5f <= maxX) {
-            PointF(p.x + 0.5f, p.y)
-        } else if (p.y + 0.5f <= maxY) {
-            PointF(p.x, p.y + 0.5f)
+        val x = (if (p.x.isFinite()) p.x else 0f).coerceIn(0f, maxX)
+        val y = (if (p.y.isFinite()) p.y else 0f).coerceIn(0f, maxY)
+        return if (x + 0.5f <= maxX) {
+            PointF(x + 0.5f, y)
+        } else if (y + 0.5f <= maxY) {
+            PointF(x, y + 0.5f)
         } else {
             PointF(maxX, maxY)
         }

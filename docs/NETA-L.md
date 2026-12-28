@@ -7,7 +7,7 @@ Windows 工程根目录执行以下命令。需要 JDK 17、Android SDK 35、Bui
     powershell -ExecutionPolicy Bypass -File tools/build_netal.ps1
     powershell -ExecutionPolicy Bypass -File tools/netal-test/run.ps1
 
-安装 app/build/netalFull/CarDesk-NetaL-Desktop-2.1.12.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
+安装 app/build/netalFull/CarDesk-NetaL-Desktop-2.1.13.apk（应用名：CarDesk 哪吒L桌面）。与旧版适配包使用同包名和调试签名，可覆盖安装。停车后先作为普通应用启动，确认返回原车桌面的方法再切换默认桌面。原车系统可能限制第三方 HOME、车辆服务和厂商权限。
 
 ## 1.8.0 参考 uni-launcher-neta 的特权能力适配
 
@@ -163,6 +163,17 @@ adb -s 10.0.0.2:15555 reboot
 - WiFi 页：开关 WiFi（`OVERRIDE_WIFI_CONFIG/NETWORK_SETTINGS`）、扫描附近网络、已保存网络直接连接/断开、未保存加密网络在弹窗内输入密码后默认 WPA/WPA2 连接，页面底部含个人热点开关；
 - 新增 `ConnectivityController` 统一封装蓝牙 / WiFi 系统服务调用；`privapp-permissions-com.cardesk.netal.xml` 同步补充 `BLUETOOTH_PRIVILEGED`、`NETWORK_SETTINGS`、`OVERRIDE_WIFI_CONFIG`，AndroidManifest 补充 `BLUETOOTH_ADMIN` 等权限；
 - 版本：`1.8.5-netaL`（versionCode `5018`）。车机离线，实车开关与连接效果待上线后复核。
+
+## 2.1.13 测试基建：随机测试 / 长稳 / 状态矩阵 / 关键不变量单测
+
+- 新增 `tools/fuzz_netal.ps1`：实车安全随机操作（默认避开会改车控/设置的随机坐标，`-Chaos` 可全屏随机），覆盖顶栏反馈、设置/能量/车辆/空调/抽屉/网络/快速车控弹窗开合、地图拖动越界与缩放/搜索、边缘坐标、快速连点；定时检查进程存活与 crash/ANR/手势异常日志，失败自动保存 logcat/crash/window/accessibility/package 与截图。
+- 新增 `tools/soak_netal.ps1`：长稳循环（默认每 30 秒一轮、持续 2 小时），重复开合浮层、地图拖动、缩放、每 5 轮切日夜，输出 `metrics.csv`（PID/焦点/内存/版本/无障碍崩溃态）与每轮截图；失败自动归档，可 `-RestartOnFailure` 重启后继续观察。
+- 新增 `tools/run_unit_tests.ps1`：纯 JVM 秒级单测（无需 Robolectric），直接复用 `build_netal.ps1 -SkipNas` 产出的 `home.jar`；当前 113 项通过。
+- 新增 `app/src/test/java/com/cardesk/launcher/core/NetaInvariantTest.kt`：覆盖油箱锁 0/1 语义往返、按摩 0~3 档与循环、Wi-Fi 仅开启≠已连接、画中画负数/越界/NaN 触摸坐标夹紧、蓝牙媒体标题换歌策略、快捷车控 1~4 去重边界。
+- 抽取可测试纯逻辑：`NetaSignalSemantics`、`SystemStatusPolicy.wifiConnectedState`、`MediaTitlePolicy`、`PipGestureGeometry`；生产路径保持原行为不变。
+- 新增 `docs/neta-test-matrix.md`：状态维度、20 组两两组合基线、不变量清单与命令说明；新增 `tools/run_guards_netal.ps1` 一键门禁（构建 + 单测，`-WithDevice` 追加随机/长稳）。
+- 实车验证脚本本身：`fuzz_netal.ps1 -MaxActions 12` 与 `soak_netal.ps1` 已跑通并正确归档；车机离线时快速失败不挂起。
+- 版本：`2.1.13-netaL`（versionCode `5040`）。
 
 ## 2.1.12 实车体验问题集中修复（顶栏 / Dock / 空调 / 定位 / 地图触摸）
 
@@ -465,5 +476,5 @@ adb -s 10.0.0.2:15555 shell pm enable com.aispeech.lyra.view
 ## 1.7.3 应用名与 APK 命名
 
 - 哪吒 L 专用构建的应用显示名改为 **CarDesk 哪吒L桌面**（`tools/build_netal.ps1` 生成 Manifest 时替换 label，不改动原版资源共享的 `strings.xml`）。
-- APK 输出文件改为 `app/build/netalFull/CarDesk-NetaL-Desktop-<版本>.apk`，当前为 `CarDesk-NetaL-Desktop-2.1.12.apk`；版本号 `2.1.12-netaL`（versionCode 5039）。
+- APK 输出文件改为 `app/build/netalFull/CarDesk-NetaL-Desktop-<版本>.apk`，当前为 `CarDesk-NetaL-Desktop-2.1.13.apk`；版本号 `2.1.13-netaL`（versionCode 5040）。
 - README 顶部补充哪吒 L 适配版说明、构建命令、截图与已知限制；截图存放于 `docs/neta-l/`。

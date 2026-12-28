@@ -455,15 +455,14 @@ class SystemStatusSampler(private val context: Context) {
                 ?: return@runCatching false
             val active = cm.activeNetwork
             val activeCaps = if (active != null) cm.getNetworkCapabilities(active) else null
-            if (activeCaps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true) {
-                return@runCatching true
-            }
+            val activeWifi = activeCaps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
             // 车机默认路由常是有线/蜂窝；Wi-Fi 已连上但不走默认路由时 activeNetwork 不是它，
             // 需要再扫一遍全部网络里是否存在已连接的 Wi-Fi transport。
-            cm.allNetworks.any { net ->
+            val anyWifi = activeWifi || cm.allNetworks.any { net ->
                 cm.getNetworkCapabilities(net)
                     ?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
             }
+            SystemStatusPolicy.wifiConnectedState(enabled, activeWifi, anyWifi)
         }.getOrDefault(false)
         if (!connected) {
             return WifiRead(known = true, enabled = enabled, connected = false, level = SystemStatusPolicy.LEVEL_UNKNOWN)

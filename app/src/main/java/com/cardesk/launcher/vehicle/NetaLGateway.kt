@@ -84,7 +84,7 @@ internal class NetaLGateway(private val context: Context) : VehicleGateway {
      * 之前按 1=locked 解读/写入，界面与实车恰好相反；这里统一按实车语义取反。
      */
     fun oilCapLocked(): Boolean? =
-        number(557844040)?.toInt()?.takeIf { it in 0..1 }?.let { it == 0 }
+        NetaSignalSemantics.oilCapLocked(number(557844040)?.toInt())
 
     fun setMirrorFolded(folded: Boolean): Boolean =
         writeRaw(557843779, 0, if (folded) 1 else 0)
@@ -93,7 +93,7 @@ internal class NetaLGateway(private val context: Context) : VehicleGateway {
         writeRaw(557843800, 0, if (open) 1 else 0)
 
     fun setOilCapLocked(locked: Boolean): Boolean =
-        writeRaw(557844040, 0, if (locked) 0 else 1)
+        writeRaw(557844040, 0, NetaSignalSemantics.oilCapRaw(locked))
 
     private fun pollEnergy() {
         val now = android.os.SystemClock.elapsedRealtime()
@@ -424,9 +424,9 @@ internal class NetaLGateway(private val context: Context) : VehicleGateway {
             H.BLOWING -> modes.indexOf(raw).takeIf { it >= 0 }?.let { HvacCodec.blowingRaw(it) }
             H.FAN_SPEED -> raw.takeIf { it in 0..10 }?.let { HvacCodec.fanRaw(it) }
             H.SEAT_HEAT, H.SEAT_VENT -> raw.takeIf { it in 0..3 }?.let { HvacCodec.seatRaw(f, it) }
-            H.SEAT_MASSAGE -> when (raw) { in 1..5 -> 1; 0, 6 -> 0; else -> null }
+            H.SEAT_MASSAGE -> NetaSignalSemantics.massageMode(raw)
             // 实车按摩强度 4=关闭，0 也按关闭处理；1..3 为三档强度。
-            H.SEAT_MASSAGE_LEVEL -> when (raw) { in 1..3 -> raw; 0, 4 -> 0; else -> null }
+            H.SEAT_MASSAGE_LEVEL -> NetaSignalSemantics.massageLevel(raw)
             else -> raw.takeIf { it in 0..1 }
         }
     }
@@ -444,7 +444,7 @@ internal class NetaLGateway(private val context: Context) : VehicleGateway {
             H.FAN_SPEED -> if (value == 0) 0 else (value-H.FAN_SPEED).takeIf { it in 1..H.FAN_MAX }
             H.SEAT_HEAT, H.SEAT_VENT -> HvacCodec.seatLevel(f, value).takeIf { it in 0..3 }
             H.SEAT_MASSAGE -> when (value) { 0 -> 6; in 1..5 -> 1; else -> return false }
-            H.SEAT_MASSAGE_LEVEL -> when (value) { 0 -> 4; in 1..3 -> value; else -> return false }
+            H.SEAT_MASSAGE_LEVEL -> NetaSignalSemantics.massageRaw(value) ?: return false
             else -> value.takeIf { it in 0..1 }
         } ?: return false
         return write(f,zone,raw)

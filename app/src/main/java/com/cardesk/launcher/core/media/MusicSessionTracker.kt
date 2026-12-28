@@ -1523,9 +1523,7 @@ class MusicSessionTracker private constructor() {
         val meta = rec?.effectiveMetadata() ?: c.metadata
         val snapshot = metaSnapshot(meta)
         val pkg = c.packageName.orEmpty()
-        val lowerPkg = pkg.lowercase()
-        val btSource = lowerPkg.contains("bluetooth") || lowerPkg.contains("btmusic") ||
-            lowerPkg.contains("a2dp") || lowerPkg.contains("avrcp") || lowerPkg.contains(".bt.")
+        val btSource = MediaTitlePolicy.isBluetoothPackage(pkg)
         val lyricSource = LyricMatch.isLyricTitleSource(pkg)
 
         val last = current
@@ -1550,12 +1548,14 @@ class MusicSessionTracker private constructor() {
         }
         val btTitleChanged = btSource && directBtTitle.isNotEmpty() && lastTitle.isNotEmpty() &&
             directBtTitle != lastTitle
-        val trackChanged = when {
-            durationChanged -> true
-            btSource -> mediaIdChanged || artistChanged || btTitleChanged
-            lyricSource -> artistChanged
-            else -> mediaIdChanged
-        }
+        val trackChanged = MediaTitlePolicy.trackChanged(
+            btSource = btSource,
+            lyricSource = lyricSource,
+            durationChanged = durationChanged,
+            artistChanged = artistChanged,
+            mediaIdChanged = mediaIdChanged,
+            directTitleChanged = btTitleChanged,
+        )
         val allowFallback = !lyricSource || trackChanged || lastTitle.isEmpty()
 
         var title = if (btSource) {
@@ -1577,14 +1577,18 @@ class MusicSessionTracker private constructor() {
             pkg = pkg,
         )
         // —— 稳定优先，别让「不稳定标题」顶掉上一首
-        if (lyricSource && !btSource && lastTitle.isNotEmpty() && !trackChanged && title != lastTitle) {
+        if (lyricSource && MediaTitlePolicy.allowStableTitleOverride(btSource) &&
+            lastTitle.isNotEmpty() && !trackChanged && title != lastTitle
+        ) {
             Logx.d(
                 LogTags.MEDIA, "歌名被上一首覆盖（稳定优先）",
                 "resolved" to title, "use" to lastTitle, "pkg" to pkg,
             )
             title = lastTitle
         }
-        if (lyricSource && !btSource && MediaText.unstableTitle(title) && lastTitle.isNotEmpty()) {
+        if (lyricSource && MediaTitlePolicy.allowStableTitleOverride(btSource) &&
+            MediaText.unstableTitle(title) && lastTitle.isNotEmpty()
+        ) {
             // 排障场景：歌名显示成了一句歌词（多见于蓝牙 / USB 这类「歌词型来源」）
             Logx.i(
                 LogTags.MEDIA, "不稳定标题被过滤",

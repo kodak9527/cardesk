@@ -45,6 +45,16 @@ object SystemStatusPolicy {
     const val CLIENT_UNKNOWN: Int = -1
 
     /**
+     * Wi-Fi 真实连接判据：开关必须开，且当前活动网络或任意已建立网络带 Wi-Fi transport。
+     * 仅打开开关未连任何 Wi-Fi 时返回 false（不能因为蓝牙/Wi-Fi 图标亮着就误判已连接）。
+     */
+    fun wifiConnectedState(
+        wifiEnabled: Boolean,
+        activeNetworkWifi: Boolean,
+        anyNetworkWifi: Boolean,
+    ): Boolean = wifiEnabled && (activeNetworkWifi || anyNetworkWifi)
+
+    /**
      * 蜂窝图标的**信号状态**（Phase 1）。
      *
      * 只有 `level` 不够：`0` 与「读不到」在旧实现里都画成「四根空条」，
