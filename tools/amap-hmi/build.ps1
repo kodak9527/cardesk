@@ -23,8 +23,12 @@ if(([regex]::Matches($s,'Lcom/cardesk/hmi/Hmi;')).Count -ne 3){throw 'hook misma
 }
 java -Xmx2g -cp '*' org.jf.smali.Main a road-base -o road-primary.dex; Check-Build
 New-Item -ItemType Directory -Force road-code | Out-Null
-javac -encoding UTF-8 -cp $jar -d road-code "$src/Hmi.java" "$src/Coords.java"; Check-Build
-d8 --min-api 26 --lib $jar --output road-code road-helper.dex (Get-ChildItem road-code/com/cardesk/hmi/*.class).FullName; Check-Build
+javac -encoding UTF-8 -cp $jar -d road-code "$src/Hmi.java" "$src/Coords.java" "$src/CardeskFullscreenHelper.java"; Check-Build
+# 只编我们自己的三个类。老 helper dex（CardeskFullscreenHelper + CardeskSerialLocation）不再合并进来：
+# 串口定位（直读 /dev/pts/0）已被 Hmi（连原厂 INavInfoService.getLastLocation）方案取代，
+# 两套定位同跑会互相覆盖。放大键/日夜同步/状态栏逻辑由新版 CardeskFullscreenHelper 承担。
+$cls = Get-ChildItem road-code -Recurse -Filter *.class | ForEach-Object { $_.FullName }
+d8 --min-api 26 --lib $jar --output road-code $cls; Check-Build
 @"
 import zipfile as z
 with z.ZipFile('amap-high2-signed.apk') as a,z.ZipFile('road-raw.apk','w') as b:
@@ -35,8 +39,8 @@ with z.ZipFile('amap-high2-signed.apk') as a,z.ZipFile('road-raw.apk','w') as b:
   b.writestr(i,open(path,'rb').read() if path else a.read(n))
 "@ | python -; Check-Build
 zipalign -f -p 4 road-raw.apk road-aligned.apk; Check-Build
-apksigner sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android --out amap-hmi1.apk road-aligned.apk; Check-Build
-apksigner verify --min-sdk-version 30 --print-certs amap-hmi1.apk; Check-Build
+apksigner sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android --out amap-hmi2.apk road-aligned.apk; Check-Build
+apksigner verify --min-sdk-version 30 --print-certs amap-hmi2.apk; Check-Build
 } finally {Pop-Location}
 
 
