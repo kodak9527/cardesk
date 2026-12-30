@@ -17,7 +17,8 @@ public final class Hmi implements ServiceConnection {
     private volatile IBinder info;
     private volatile boolean bound;
     private long bindingAt,previousAt,anchorAt,stillAt,lastDiag,lastDelivered;
-    private Location previous,still,anchor;
+    private Location previous,still,anchor,pure;
+    private long pureAt;
     private int moving;
 
     private Hmi(Context c){
@@ -57,7 +58,7 @@ public final class Hmi implements ServiceConnection {
     public void onBindingDied(ComponentName name){worker.post(this::disconnect);}
     private void disconnect(){
         if(bound)try{ctx.unbindService(this);}catch(Exception ignored){}
-        bound=false;info=null;previous=still=anchor=null;moving=0;
+        bound=false;info=null;previous=still=anchor=pure=null;moving=0;
         Log.i(TAG,"disconnected");
     }
     private Location read(IBinder b,boolean root)throws Exception{
@@ -115,31 +116,50 @@ public final class Hmi implements ServiceConnection {
             }
 
             long t=SystemClock.elapsedRealtime();
-            long age=g==null?Long.MAX_VALUE:t-g.getElapsedRealtimeNanos()/1000000;
-            float gap=g==null||h==null?Float.MAX_VALUE:h.distanceTo(g);
+            boolean gpsPresent=g!=null;
+            long age=gpsPresent?t-g.getElapsedRealtimeNanos()/1000000:Long.MAX_VALUE;
+            float gap=gpsPresent&&h!=null?h.distanceTo(g):Float.MAX_VALUE;
 
             if(t-lastDiag>10000){
                 lastDiag=t;
                 Log.i(TAG,"diag sinks="+sinks.size()+" bound="+bound+" info="+(info!=null)
-                        +" gpsOn="+providerOn+" hmi="+(h!=null)+" age="+age+" gap="+(int)gap+" moving="+moving);
+                        +" gpsOn="+providerOn+" gpsFix="+gpsPresent+" hmi="+(h!=null)
+                        +" age="+(gpsPresent?String.valueOf(age):"none")
+                        +" gap="+(gap==Float.MAX_VALUE?"none":String.valueOf((int)gap))
+                        +" moving="+moving+" anchor="+(anchor!=null)+" pure="+(pure!=null));
             }
 
             if(h==null||sinks.isEmpty())return;
             if(t-now>700||previous==null||t-previousAt>2500){
-                previous=t-now>700?null:h;previousAt=t;moving=0;still=null;anchor=null;
+                previous=t-now>700?null:h;previousAt=t;moving=0;still=null;anchor=null;pure=null;
                 return;
             }
             Location old=previous;float step=old.distanceTo(h);
             long dt=t-previousAt;previous=h;previousAt=t;
-            if(dt<700||step>55*dt/1000f){moving=0;anchor=null;return;}
+            if(dt<700||step>55*dt/1000f){moving=0;anchor=null;pure=null;return;}
             moving=step>=1?moving+1:0;
-            if(g!=null&&(g.isFromMockProvider()||age<0)){anchor=null;return;}
-            if(g!=null&&(still==null||still.distanceTo(g)>2)){still=g;stillAt=t;}
-            if(age<2000&&gap<25&&g.hasAccuracy()&&g.getAccuracy()<35){anchor=h;anchorAt=t;}
-            if(anchor==null||t-anchorAt>300000||moving<2)return;
-            boolean frozen=still!=null&&t-stillAt>4000&&gap>30;
-            if(age<3000&&!frozen)return;
-            if(anchor.distanceTo(h)>30*(t-anchorAt)/1000f+50)return;
+            if(gpsPresent&&(g.isFromMockProvider()||age<0)){anchor=null;pure=null;return;}
+            if(gpsPresent&&(still==null||still.distanceTo(g)>2)){still=g;stillAt=t;}
+
+            // 3. 可信基准有两种来源：
+            //    GPS 校验锚点：系统定位新鲜且与原厂坐标差距 < 25m，证明坐标系换算一致。
+            //    原厂自洽锚点：系统定位完全没有数据（重启后缓存清空、地库无解），
+            //                  无法与系统坐标比对，改用原厂坐标自身的运动一致性判断。
+            if(gpsPresent&&age<2000&&gap<25&&g.hasAccuracy()&&g.getAccuracy()<35){
+                anchor=h;anchorAt=t;pure=null;
+            }else if(!gpsPresent&&pure==null){
+                pure=h;pureAt=t;
+            }
+
+            Location base;long baseAt;
+            if(anchor!=null){base=anchor;baseAt=anchorAt;}
+            else if(pure!=null){base=pure;baseAt=pureAt;}
+            else return;
+            if(t-baseAt>300000){anchor=null;pure=null;return;}
+            if(moving<2)return;
+            boolean frozen=gpsPresent&&still!=null&&t-stillAt>4000&&gap>30;
+            if(gpsPresent&&age<3000&&!frozen)return;
+            if(base.distanceTo(h)>30*(t-baseAt)/1000f+50)return;
 
             h.setTime(System.currentTimeMillis());h.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
             h.setAccuracy(30f);

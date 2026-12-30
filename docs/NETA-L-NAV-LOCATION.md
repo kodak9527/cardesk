@@ -52,11 +52,20 @@
 
 - 系统定位数据年龄 > 3 s，或系统定位位置冻结（> 4 s 未移动）且与原厂坐标差距 > 30 m
 - 原厂坐标连续 2 次以上有效移动（每次 ≥ 1 m）
-- 已建立可信锚点（系统定位新鲜时与原厂坐标差距 < 25 m 且精度 < 35 m）
-- 原厂坐标相对锚点位移不超过 30 m/s + 50 m 的合理范围
-- 锚点 5 分钟内有效
+- 已建立可信基准，且相对位移不超过 30 m/s + 50 m 的合理范围
+- 基准 5 分钟内有效
 
 下发位置带当前时间戳、elapsedRealtimeNanos、精度 30 m，位移足够时附速度和航向。
+
+### 可信基准的两种来源
+
+| 基准 | 建立条件 | 用途 |
+|---|---|---|
+| GPS 校验锚点 | 系统定位新鲜（< 2 s）、精度 < 35 m，且与原厂坐标差距 < 25 m | 证明坐标系换算一致 |
+| 原厂自洽锚点 | 系统定位完全没有数据 | 无法与系统坐标比对时，改用原厂坐标自身的运动一致性判断 |
+
+系统定位完全无数据时（车机重启后内存缓存清空、地库无卫星解），只能退到原厂自洽锚点，
+否则补偿链路会因为基准建立不起来而彻底失效。
 
 ## 已修复的缺陷
 
@@ -75,6 +84,37 @@
 |---|---|---|
 | 主进程 com.autonavi.amapautolite | 无原厂连接 | info connected=true，正常轮询 |
 | :locationservice | 已连接 | 已连接 |
+
+### 重启后系统定位缓存清空导致基准无法建立
+
+**现象**：车机重启后 Android GPS provider 的内存缓存被清空（last location=null，
+last coarse location=null）。此时原代码的锚点建立条件要求系统定位新鲜，
+在无任何系统定位数据时永远无法满足，补偿链路完全停摆。
+
+**修复**：引入原厂自洽锚点作为第二基准来源。
+
+## 重启后实车验证（2026-12-30 09:44）
+
+执行 adb reboot，uptime 从 126994 s 归零到 531 s，确认确实重启。
+
+| 检查项 | 结果 |
+|---|---|
+| 车机重启 | ✅ uptime 归零，09:53 恢复在线 |
+| 新版高德自动启动 | ✅ 主进程 + :locationservice + :push 均在运行 |
+| APK 完整性 | ✅ 哈希与本地构建产物一致 |
+| 补丁自动连上原厂服务 | ✅ 两进程均 info connected=true |
+| NaviService 绑定 | ✅ 主进程与 :locationservice 均在绑定列表 |
+| 地图渲染 | ✅ 车标正常显示，全屏按钮与日夜模式正常 |
+| 崩溃 | ✅ 无 FATAL EXCEPTION，crash buffer 无记录 |
+| ADB 隧道自动恢复 | ✅ easytier 由 vs_engine 的 BOOT_COMPLETED 接收器拉起 |
+| 系统 GPS 缓存 | ⚠️ 重启后被清空，last location=null（符合预期，靠重新定位恢复） |
+| 原厂位置缓存 | ⚠️ 停在 09:45:00，此后不再更新（地库无解，原厂自身也停） |
+
+重启后诊断日志确认基准修复生效：
+
+    I CardeskHmi: diag sinks=1 bound=true info=true gpsOn=true gpsFix=false hmi=true age=none gap=none moving=0 anchor=false pure=true
+
+gpsFix=false 且 pure=true，说明系统定位无数据时原厂自洽锚点已建立，补偿链路不再停摆。
 
 ## 地库场景实测
 
@@ -96,7 +136,7 @@
 
 新版高德启动后两个进程均已连上原厂服务，补丁每 10 秒输出一次状态诊断日志（tag CardeskHmi）：
 
-    I CardeskHmi: diag sinks=1 bound=true info=true gpsOn=true hmi=true age=2745397 gap=98 moving=0
+    I CardeskHmi: diag sinks=1 bound=true info=true gpsOn=true gpsFix=false hmi=true age=none gap=none moving=0 anchor=false pure=true
 
 ## 工具
 
@@ -108,4 +148,10 @@
 
 ## 边界
 
-补丁只在高德应用进程内运行。未修改 SELinux、系统分区、QNX，未重启车机或系统服务。
+补丁只在高德应用进程内运行。未修改 SELinux、系统分区、QNX，未重启车机或系统服务
+（本次重启测试是唯一一次由用户明确要求执行的系统重启）。
+
+## 待验证
+
+补偿逻辑真正生效的路径必须行驶才能验证——只有车辆移动时原厂坐标才会连续变化。
+下次出地库行驶时需确认车标在 GPS 短暂中断期间是否持续跟随。
