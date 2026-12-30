@@ -178,3 +178,63 @@ GPS 的 WGS-84 坐标比较；补丁内部换算后两路位置差仅 1–5 m（
 本次行程全程在室外，gps_age 最大 672 ms，未触发 GPS 中断，因此 pure=true（系统定位无解时
 由原厂坐标接管）的补偿路径仍未在行驶中触发过。需要一次"行驶中进出地库或高架桥下"的
 行程，确认 GPS 短暂中断期间车标仍跟随真实位移而不跳变。
+
+## 定位停摆与自动恢复（2026-12-30 21:41–22:03）
+
+### 现象
+
+新版高德车标不跟随，必须手动进系统设置重新打开定位开关并重新授权才恢复。
+
+### 根因
+
+以下现场由补丁自带的独立订阅抓取，不依赖任何手动操作：
+
+    diag  systemAlive=false  knownAge=480088 → 877019 → 1407295
+    SNAPSHOT system-gps-silent  locationMode=3 gpsEnabled=true fine=true coarse=true background=true
+    dumpsys location  gps provider 5 个订阅者（含补丁订阅，interval=1s）monitoring location: true
+                     last location satellites=2 maxCn0=16 meanCn0=15
+
+- 系统定位开关、权限、provider 全部正常，订阅者都在。
+- GPS 硬件只有 2 颗星、C/N0 16（正常室外为 20–22 星、50–53），无法解算。
+- 系统 lastKnownLocation 长期冻结在旧值上，年龄持续增长。
+- 高德注册 GPS 监听后 0.13–0.27 秒内自行注销并不再注册（attached 紧跟 detached）。
+  用户手动拨一次定位开关，系统发出 `android.location.PROVIDERS_CHANGED`，高德才重新注册。
+- 旧补丁的 gpsPresent 只判断 lastKnownLocation 是否存在，把"系统已停摆"误判成"系统正常"，
+  原厂补偿分支因此永远启动不了。
+
+结论：断点在系统 GPS 无输出，不在高德自身。高德发现收不到定位就放弃注册，补丁随之失去
+回调通道，只能等用户手动重启系统定位。
+
+### 修正
+
+1. gpsPresent 改为以独立订阅的实际回调为准（systemAlive），lastKnownLocation 只在系统活着时
+   作为取值来源。系统停摆时按"无系统定位"处理，原厂自洽锚点 pure 立即建立。
+2. 车辆静止时每 5 秒送一次原厂当前坐标（仅系统停摆时），避免高德停在"定位中"。
+   推送的是原厂每秒轮询的当前读数，不是刷新历史坐标的时间戳。
+3. 自动恢复守护（无界面，无需用户操作）：
+   - 补丁自己向系统订阅 GPS，只用于判断系统是否还在出定位。
+   - 记录高德上一次注册的 provider / minTime / minDistance / listener / looper。
+   - 判定"高德已注销超过 20 秒仍未重注册，且系统或原厂有数据"时，用高德自己的监听对象
+     替它重新注册，系统回调原样转发给高德。
+   - 10 分钟窗口内最多 3 次，间隔 45 秒，失败后停止并留下快照日志。
+   - 自动记录 SNAPSHOT 现场（开关、权限、provider、订阅、注册参数），下次故障可直接定位。
+4. 前台状态改用 Application 或 ActivityThread.currentApplication() 注册生命周期回调；
+   拿不到时不做前台拦截，保证主进程也能自愈。
+
+### 实测
+
+装车包 SHA-256 `f08f17cee6ca854d29085af4f9a06742a5bf8913cc867da3d343afe59159887d`。
+系统 GPS 停摆 23 分钟期间（knownAge 1407295 ms）：
+
+| 进程 | sinks | 锚点 | 自愈 | 补偿推送 |
+|---|---|---|---|---|
+| 主进程 | 1 | pure=true | revive=1 | 每 5 秒 delivered |
+| :locationservice | 1 | pure=true | — | 每 5 秒 delivered |
+
+实车截图确认车标落在松山湖团泊洼实验室 G1 的正确位置，"回家"识别为"已在附近"。
+全程未修改系统分区、SELinux、系统设置，未重启任何系统服务，未设开机自启。
+
+### 仍然存在的边界
+
+补丁无法让 GPS 硬件重新收到卫星信号。系统停摆期间位置来自原厂融合定位，系统 GPS 恢复后
+自动回归主源。如果原厂接口本身也停止输出，补丁不会伪造位置。
