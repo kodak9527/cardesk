@@ -1,0 +1,111 @@
+﻿# 哪吒 L 5.27 原厂导航位置接口实测（2026-12-29）
+
+原厂 HMI 的 com.neta.auto.service.remote.NaviService 对外开放。普通应用通过显式绑定 com.hozonauto.launcher 下的该组件，使用 action com.hozoauto.map.remote，调用 INavi.getNaviService("info") 获取 INavInfoService。测试时原厂服务已在运行，绑定 flags 为 0。
+
+- getLastLocation() 取自原厂 AutoSDK LocationManager，返回 AidlLocation，字段顺序为经度、纬度，均为 double。没有定位时间、精度、速度和方向。读到的时间不能作为定位时间。
+- registerListener 的 onNePointInfo 来自 NaviInfoDispatchManager.addGuideInfoListener，属于导航引导事件。NePointInfo 含经度、纬度、海拔。未证实在原厂未开启路线引导时持续推送。
+- 普通测试应用于 22:50:27 至 22:50:42 绑定成功，首尾两次读取都得到原厂历史缓存附近的合理坐标，订阅成功，收到 0 个位置事件。已退订、解绑并卸载。未记录原始坐标。
+- 原厂内部 ILocationService 有 addLocInfoObserver，未在清单发现对应的独立导出服务。不能据此假定第三方应用可订阅内部接口。
+
+## 上车验证条件
+
+以原厂地图不启动路线引导为首要场景，对比行驶时原厂坐标变化、系统 GPS 单调时钟年龄、新版高德实际接收和车标跟随。再对比原厂启动导航、停车、进出地库、休眠唤醒。只记录变化间隔和计数。先验证坐标系及新鲜度，禁止重复给历史点刷新时间或将其注入系统 GPS。未完成移动测试前不把此接口作为实时定位源。
+
+---
+
+# 新版高德定位链路（2026-12-30 实施）
+
+## 结论
+
+新版高德（com.autonavi.amapautolite）的定位来源，按优先级：
+
+1. **主源**：Android 系统定位（LocationManager，WGS-84）
+2. **补偿源**：原厂高德定位接口（NaviService → INavInfoService → getLastLocation()，GCJ-02）
+3. 补偿只在系统定位失效或冻结时启用，系统定位正常时完全不介入。
+
+## 原厂定位接口（实车验证）
+
+    原厂高德 AutoSDK
+        ↓
+    com.hozonauto.launcher/com.neta.auto.service.remote.NaviService
+        ↓
+    INavi.getNaviService("info")
+        ↓
+    INavInfoService.getLastLocation()   // transact code 4，返回 lon/lat 双精度
+        ↓
+    GCJ-02 坐标
+
+- 绑定动作：com.hozoauto.map.remote
+- 目标组件：com.hozonauto.launcher/com.neta.auto.service.remote.NaviService
+- 监听器回调（INavInfoListener）实测不推送，只读接口有效，因此采用主动轮询。
+- 第三方应用可直接绑定，无需白名单。
+
+## 坐标系换算
+
+原厂接口返回 GCJ-02，系统定位是 WGS-84，直接比较会差约 600 m。
+补丁内 Coords.inverse() 做 GCJ-02 → WGS-84 反算，实车样本误差从 514.6 m 收敛到 84.7 m，
+剩余差值与时间差（38 秒行驶位移）吻合。
+
+## 补偿触发条件
+
+全部满足才下发，避免伪装成实时定位：
+
+- 系统定位数据年龄 > 3 s，或系统定位位置冻结（> 4 s 未移动）且与原厂坐标差距 > 30 m
+- 原厂坐标连续 2 次以上有效移动（每次 ≥ 1 m）
+- 已建立可信锚点（系统定位新鲜时与原厂坐标差距 < 25 m 且精度 < 35 m）
+- 原厂坐标相对锚点位移不超过 30 m/s + 50 m 的合理范围
+- 锚点 5 分钟内有效
+
+下发位置带当前时间戳、elapsedRealtimeNanos、精度 30 m，位移足够时附速度和航向。
+
+## 已修复的缺陷
+
+### 主进程未连接原厂服务
+
+**现象**：补丁 tick() 中把"是否保持原厂连接"与 GPS 开关、监听器数量挂钩。
+主进程启动时先 attach 再 detach 监听器，sinks 归零即触发 disconnect()，导致主进程
+（承载地图渲染和导航引擎）始终没有原厂数据，补偿链路对主进程完全失效。
+
+**修复**：连接生命周期与 GPS 状态、监听器数量彻底解耦。原厂连接常驻，
+只有根接口读取失败才断开重连。加 BIND_AUTO_CREATE 保证服务被拉起。
+
+**验证**：修复前后对比
+
+| 进程 | 修复前 | 修复后 |
+|---|---|---|
+| 主进程 com.autonavi.amapautolite | 无原厂连接 | info connected=true，正常轮询 |
+| :locationservice | 已连接 | 已连接 |
+
+## 地库场景实测
+
+车停在地库时（无卫星信号）：
+
+| 数据源 | 坐标 | 时间 | 状态 |
+|---|---|---|---|
+| Android GPS（WGS-84） | 22.896041, 113.899944 | 08:39:01 | 冻结，无新解 |
+| 原厂缓存（GCJ-02） | 22.8931675, 113.90387 | 08:39:39 | 冻结 |
+| 原厂接口实时轮询 | — | — | 可读，坐标持续不变 |
+
+- 原厂缓存 /data/data/com.hozonauto.launcher/shared_prefs/locationInfoStorage.xml 自 08:39:39 起不再更新。
+- 地库内 GPS 停止输出（GpsStatusChecker onTimeOut not receive gps more than 10 s），属正常物理现象。
+- 原厂接口实时坐标与缓存一致，说明原厂自身也停在同一位置，不是补丁造成的数据错误。
+- 静止状态下 moving 恒为 0，补偿不触发——这是设计行为，避免把静止位置伪装成实时定位。
+- 出地库后系统 GPS 恢复即自动回归主源，无需人工干预。
+
+## 现状
+
+新版高德启动后两个进程均已连上原厂服务，补丁每 10 秒输出一次状态诊断日志（tag CardeskHmi）：
+
+    I CardeskHmi: diag sinks=1 bound=true info=true gpsOn=true hmi=true age=2745397 gap=98 moving=0
+
+## 工具
+
+- tools/amap-hmi/Hmi.java — 补丁源码（注入 classes2.dex）
+- tools/amap-hmi/Coords.java — 坐标系反算
+- tools/amap-hmi/build.ps1 — 注入构建脚本
+- tools/navcheck/ — 路测采集器（只读，不记录经纬度）
+- tools/Measure-AmapLocation.ps1 — 定位状态测量脚本
+
+## 边界
+
+补丁只在高德应用进程内运行。未修改 SELinux、系统分区、QNX，未重启车机或系统服务。
