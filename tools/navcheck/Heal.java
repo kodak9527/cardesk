@@ -4,9 +4,9 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.Service;
-import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.location.GnssStatus;
 import android.location.Location;
 import android.location.LocationListener;
@@ -21,26 +21,31 @@ import android.provider.Settings;
 import android.util.Log;
 
 import java.io.PrintWriter;
-import java.lang.reflect.Method;
 
 /**
  * 定位自愈守护。跑在 com.cardesk.navcheck 自己的 uid 下，
  * 这样即便高德进程被系统杀掉，守护依然活着能把定位救回来。
  *
- * 它不碰车机底层：不改系统分区、不改 SELinux、不改系统设置文件、不重启车机。
- * 恢复阶梯从软到硬：换一次 provider 会话 -> 下发厂商扩展命令 ->
- * 最后才是重启 GNSS HAL 服务（这一步由用户明确授权，每次停摆只做一次）。
+ * 它不碰车机底层：不改系统分区、不改 SELinux、不改系统设置文件、
+ * 不重启车机、不重启任何系统服务。恢复动作只有两类：
+ *   1) 让 gps provider 完整停一次再起，换一次与 HAL 的会话（实车唯一有效的手段）
+ *   2) 厂商 GNSS 扩展命令
+ * 两类都要权限，做不到就跳过并如实记录，不做无效等待。
  */
 public class Heal extends Service {
 
     static final String TAG = "NavHeal";
-    static final String PERM_FINE = "android.permission.ACCESS_FINE_LOCATION";
-    static final String PERM_COARSE = "android.permission.ACCESS_COARSE_LOCATION";
-    static final String VENDOR_SERVICE = "hozon_permission";
     static final String VENDOR_SWITCH = "SWITCH_PERMISSION_LOCATION_CHECKED";
-    static final String VENDOR_AUTH_TIME = "SENSOR_LOCATION_AUTHORIZED_TIME";
     /** 高德离开前台多久后守护自行退出 */
     static final long IDLE_EXIT_MS = 20 * 60 * 1000L;
+    /** 恢复阶梯里等待新定位的总时限 */
+    static final long LADDER_BUDGET_MS = 180_000L;
+    /** 单步等待新定位的时限 */
+    static final long STEP_WAIT_MS = 45_000L;
+    /** 采样超过这个时间就算旧点，不能当作恢复成功 */
+    static final long FIX_MAX_AGE_MS = 30_000L;
+    /** 判定"刚唤醒"：休眠时长增加超过这个值 */
+    static final long WAKE_GAP_MS = 20_000L;
 
     final Handler main = new Handler(Looper.getMainLooper());
     HandlerThread workerThread;
@@ -49,18 +54,45 @@ public class Heal extends Service {
     LocationManager lm;
     PrintWriter history;
 
-    volatile long obsStartAt, lastFixAt, lastSatAt, lastHealAt, healStartAt;
-    /** 高德最近一次回到前台的时刻；超过这个空闲时间后守护自行退出，避免常驻通知 */
+    volatile long obsStartAt, lastFixAt, lastSatAt, lastHealAt, healStartAt, anomalySince;
+    /** 最近一次系统定位的采样时刻（elapsedRealtime 毫秒），用来判断新旧 */
+    volatile long lastFixSampleAt;
+    /** 高德最近一次回到前台（或心跳）的时刻；超过这个空闲时间后守护自行退出 */
     volatile long lastForegroundAt;
-    volatile int visible, used;
     volatile boolean healing;
-    /** 本次停摆是否已经自愈过；引擎恢复后清零 */
+    /** 本次停摆是否已经消耗过恢复机会；引擎恢复后清零 */
     volatile boolean recoveryUsed;
+    volatile boolean watching, satFlowed, satStopped;
+    /** 服务已销毁：等待中的恢复阶梯要立刻收手 */
+    volatile boolean destroyed;
     volatile String lastResult = "none";
+    /** 卫星状态的原子快照，避免读到写了一半的中间值 */
+    volatile Satellites sats = new Satellites(0, 0, 0);
+
+    /** 一次卫星状态回调的完整快照。 */
+    static final class Satellites {
+        final int visible, used;
+        final long at;
+        Satellites(int visible, int used, long at) {
+            this.visible = visible;
+            this.used = used;
+            this.at = at;
+        }
+    }
 
     final LocationListener listener = new LocationListener() {
         @Override public void onLocationChanged(Location location) {
-            lastFixAt = SystemClock.elapsedRealtime();
+            // 只认真正新的采样点：旧点被延迟送达不算恢复
+            long sampleAt = location.getElapsedRealtimeNanos() / 1000000L;
+            if (sampleAt <= 0) sampleAt = SystemClock.elapsedRealtime();
+            long now = SystemClock.elapsedRealtime();
+            if (now - sampleAt > FIX_MAX_AGE_MS) {
+                Log.w(TAG, "stale fix ignored age=" + (now - sampleAt) + "ms");
+                return;
+            }
+            if (sampleAt <= lastFixSampleAt) return;
+            lastFixSampleAt = sampleAt;
+            lastFixAt = now;
             // 系统 GPS 重新出点，说明这次停摆结束了，允许下一次停摆再触发
             recoveryUsed = false;
         }
@@ -71,14 +103,33 @@ public class Heal extends Service {
 
     final GnssStatus.Callback gnssCallback = new GnssStatus.Callback() {
         @Override public void onSatelliteStatusChanged(GnssStatus status) {
-            lastSatAt = SystemClock.elapsedRealtime();
-            visible = status.getSatelliteCount();
-            used = 0;
+            int visible = status.getSatelliteCount();
+            int used = 0;
             for (int i = 0; i < visible; i++) if (status.usedInFix(i)) used++;
+            long now = SystemClock.elapsedRealtime();
+            // 整帧一起发布，读取方不会看到 visible/used 拼不成一对的值
+            sats = new Satellites(visible, used, now);
+            lastSatAt = now;
+            satFlowed = true;
+            satStopped = false;
+            // 指纹 A 的起点：可见卫星够多却一颗都没用于解算
+            if (visible >= HealPolicy.MIN_VISIBLE_SATS && used == 0) {
+                if (anomalySince == 0) anomalySince = now;
+            } else {
+                anomalySince = 0;
+            }
         }
-        @Override public void onStarted() { }
+        @Override public void onStarted() {
+            satStopped = false;
+            Log.i(TAG, "gnss status callback started");
+        }
         @Override public void onStopped() {
-            lastSatAt = 0; visible = 0; used = 0;
+            // 引擎主动停了回调，这不是"HAL 会话死了"，不能据此自愈
+            satStopped = true;
+            lastSatAt = 0;
+            sats = new Satellites(0, 0, 0);
+            anomalySince = 0;
+            Log.w(TAG, "gnss status callback stopped");
         }
     };
 
@@ -94,6 +145,7 @@ public class Heal extends Service {
             }
             lm = (LocationManager) getSystemService(LOCATION_SERVICE);
             obsStartAt = SystemClock.elapsedRealtime();
+            lastForegroundAt = obsStartAt;
             workerThread = new HandlerThread("navheal");
             workerThread.start();
             worker = new Handler(workerThread.getLooper());
@@ -104,31 +156,7 @@ public class Heal extends Service {
             if (intent.getIntExtra("foreground", 0) == 1) {
                 lastForegroundAt = SystemClock.elapsedRealtime();
             }
-            String mode = intent.getStringExtra("mode");
-            if ("ladder".equals(mode)) {
-                worker.post(() -> runRecovery("manual:ladder"));
-            } else if ("cycle".equals(mode)) {
-                worker.post(() -> {
-                    GnssActions.providerCycle(lm);
-                    Log.i(TAG, "manual provider cycle " + snapshot());
-                });
-            } else if ("hal".equals(mode)) {
-                worker.post(() -> {
-                    boolean ok = GnssActions.restartHal();
-                    Log.i(TAG, "manual HAL restart ok=" + ok + " " + snapshot());
-                });
-            } else if ("shell".equals(mode) || "adbroot".equals(mode)) {
-                worker.post(() -> {
-                    String su = Su.run("id -u", 6000);
-                    String adb = AdbShell.run("id -u", 5000);
-                    String pid = GnssActions.pidFromProc();
-                    Shell channel = Shell.pick();
-                    Log.i(TAG, "su uid=" + (su == null ? "null" : su.trim())
-                            + " adbd uid=" + (adb == null ? "null" : adb.trim())
-                            + " hal pid=" + (pid == null ? "null" : pid)
-                            + " channel=" + (channel == null ? "none" : channel.name()));
-                });
-            } else if ("dump".equals(mode)) {
+            if ("dump".equals(intent.getStringExtra("mode"))) {
                 Log.i(TAG, "dump " + snapshot());
             }
         }
@@ -148,10 +176,16 @@ public class Heal extends Service {
 
     void startWatching() {
         try {
-            lm.requestLocationUpdates("gps", 1000, 0, listener, Looper.getMainLooper());
+            lm.requestLocationUpdates(GnssActions.GPS, 1000, 0, listener, Looper.getMainLooper());
+        } catch (Throwable t) {
+            Log.w(TAG, "request location updates failed", t);
+        }
+        try {
             lm.registerGnssStatusCallback(gnssCallback, main);
+            watching = true;
             Log.i(TAG, "watching gps provider");
         } catch (Throwable t) {
+            watching = false;
             Log.w(TAG, "watch failed", t);
         }
     }
@@ -159,14 +193,19 @@ public class Heal extends Service {
     /** 主循环：判定是否需要自愈。 */
     void monitor() {
         long now = SystemClock.elapsedRealtime();
+        detectWake(now);
         // 高德长时间不在前台且没有正在进行的自愈：守护自行退出，避免常驻通知
         if (!healing && lastForegroundAt != 0 && now - lastForegroundAt > IDLE_EXIT_MS) {
             Log.i(TAG, "idle, guard exits " + snapshot());
             stopSelf();
             return;
         }
-        int decision = HealPolicy.decide(now, obsStartAt, lastFixAt, lastSatAt, visible, used,
-                masterOn(), vendorOn(), healing, healStartAt, lastHealAt, recoveryUsed);
+        Satellites s = sats;
+        HealPolicy.Snapshot snap = new HealPolicy.Snapshot(
+                now, obsStartAt, lastFixAt, lastSatAt, anomalySince, lastHealAt, healStartAt,
+                s.visible, s.used, masterOn(), vendorOn(), healing, recoveryUsed,
+                watching, satFlowed, satStopped);
+        int decision = HealPolicy.decide(snap);
         if (decision == HealPolicy.TRIGGER) {
             Log.i(TAG, "TRIGGER " + snapshot());
             runRecovery("policy");
@@ -174,6 +213,26 @@ public class Heal extends Service {
         }
         worker.postDelayed(this::monitor, 5000);
     }
+
+    /**
+     * 检测"刚唤醒"。elapsedRealtime 含休眠时间、uptimeMillis 不含，
+     * 两者之差突然变大就是系统睡过。唤醒后重新给一段宽限期，
+     * 但不会掩盖"唤醒后 HAL 会话真的死了"这种情况——
+     * 那种情况下状态流会一直静默，宽限期过后照样触发。
+     */
+    void detectWake(long now) {
+        long gap = HealPolicy.sleepGap(now, SystemClock.uptimeMillis());
+        if (lastSleepGap != 0 && gap - lastSleepGap > WAKE_GAP_MS) {
+            Log.i(TAG, "wake detected slept=" + (gap - lastSleepGap) + "ms, reset window");
+            obsStartAt = now;
+            lastSatAt = 0;
+            satFlowed = false;
+            satStopped = false;
+            anomalySince = 0;
+        }
+        lastSleepGap = gap;
+    }
+    volatile long lastSleepGap;
 
     boolean masterOn() {
         try {
@@ -191,51 +250,85 @@ public class Heal extends Service {
         }
     }
 
+    boolean hasPermission(String permission) {
+        try {
+            return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     /**
-     * 恢复阶梯：
-     *   1) 让 gps provider 完整停一次再起，换一次与 HAL 的会话
-     *   2) 下发厂商 GNSS 扩展命令
-     *   3) 重启 GNSS HAL 服务（用户授权：每次停摆只做一次）
-     * 每一步之后都等系统 GPS 真的出新定位才算成功。
+     * 恢复阶梯。每一步都先问一句"这台车允许我做吗"：
+     * 不允许就直接跳过，不做无效等待，也不消耗恢复机会。
      */
     void runRecovery(String reason) {
         long t0 = SystemClock.elapsedRealtime();
         healing = true;
         healStartAt = t0;
         lastHealAt = t0;
-        recoveryUsed = true;
         Log.i(TAG, "RECOVERY begin reason=" + reason + " " + snapshot());
 
+        boolean executed = false;
         boolean recovered = false;
-        GnssActions.providerCycle(lm);
-        recovered = waitFix(t0, 25_000);
-        Log.i(TAG, "RECOVERY step1 providerCycle recovered=" + recovered);
+        try {
+            long deadline = t0 + LADDER_BUDGET_MS;
 
-        if (!recovered) {
-            GnssActions.extraCommands(lm);
-            recovered = waitFix(t0 + 25_000, 25_000);
-            Log.i(TAG, "RECOVERY step2 extraCommands recovered=" + recovered);
+            // 1) 重建 GPS provider 会话：2026-12-31 实测唯一有效的手段
+            if (canToggleProvider()) {
+                executed = true;
+                GnssActions.providerCycle(lm);
+                recovered = waitFix(t0, deadline);
+                Log.i(TAG, "RECOVERY step1 providerCycle recovered=" + recovered);
+            } else {
+                Log.w(TAG, "RECOVERY step1 skipped: provider toggle needs WRITE_SECURE_SETTINGS");
+            }
+
+            // 2) 再来一次，防止一次没生效
+            if (!recovered && canToggleProvider()) {
+                long from = SystemClock.elapsedRealtime();
+                GnssActions.providerCycle(lm);
+                recovered = waitFix(from, deadline);
+                Log.i(TAG, "RECOVERY step2 providerCycleAgain recovered=" + recovered);
+            }
+
+            // 3) 厂商扩展命令
+            if (!recovered) {
+                boolean permitted = hasPermission("android.permission.ACCESS_LOCATION_EXTRA_COMMANDS");
+                long from = SystemClock.elapsedRealtime();
+                boolean accepted = GnssActions.extraCommands(lm, permitted);
+                executed |= accepted;
+                recovered = accepted && waitFix(from, deadline);
+                Log.i(TAG, "RECOVERY step3 extraCommands accepted=" + accepted + " recovered=" + recovered);
+            }
+        } catch (Throwable t) {
+            Log.e(TAG, "RECOVERY failed " + GnssActions.describe(t), t);
+        } finally {
+            healing = false;
+            // 只有真的动过手才消耗这次机会：什么都没做成的失败允许冷却后再来
+            recoveryUsed = executed;
+            lastResult = "recovered=" + recovered + " executed=" + executed;
+            Log.i(TAG, "RECOVERY end " + lastResult + " " + snapshot());
+            write("RECOVERY " + reason + " " + lastResult + " " + snapshot());
+            worker.postDelayed(this::monitor, 5000);
         }
-        if (!recovered) {
-            boolean restarted = GnssActions.restartHal();
-            recovered = waitFix(t0 + 50_000, 90_000);
-            Log.i(TAG, "RECOVERY step3 halRestart restarted=" + restarted + " recovered=" + recovered);
-        }
-
-        healing = false;
-        lastResult = "recovered=" + recovered;
-        Log.i(TAG, "RECOVERY end " + lastResult + " " + snapshot());
-        write("RECOVERY " + reason + " " + lastResult + " " + snapshot());
-
-        worker.postDelayed(this::monitor, 5000);
     }
 
-    /** 等待系统 GPS 出现比 from 更新的定位。 */
-    boolean waitFix(long from, long durationMs) {
-        long deadline = SystemClock.elapsedRealtime() + durationMs;
+    /** 这台车上的应用能不能改 provider 开关。改不了就别试。 */
+    boolean canToggleProvider() {
+        if (!hasPermission("android.permission.WRITE_SECURE_SETTINGS")) return false;
+        return GnssActions.currentUser() != null
+                && (GnssActions.findMethod("setProviderEnabledForUser", String.class, boolean.class,
+                        android.os.UserHandle.class) != null
+                    || GnssActions.findMethod("setProviderEnabled", String.class, boolean.class) != null);
+    }
+
+    /** 等待系统 GPS 出现比 from 更新、且采样时刻也新鲜的定位。 */
+    boolean waitFix(long from, long deadline) {
         while (SystemClock.elapsedRealtime() < deadline) {
+            if (destroyed) return false;
             GnssActions.sleep(2000);
-            if (lastFixAt > from) return true;
+            if (lastFixAt > from && lastFixSampleAt > from) return true;
         }
         return false;
     }
@@ -248,14 +341,17 @@ public class Heal extends Service {
 
     String snapshot() {
         long now = SystemClock.elapsedRealtime();
+        Satellites s = sats;
         return "master=" + masterOn() + " vendor=" + vendorOn()
                 + " fixAge=" + (lastFixAt == 0 ? "none" : String.valueOf(now - lastFixAt))
                 + " satAge=" + (lastSatAt == 0 ? "none" : String.valueOf(now - lastSatAt))
-                + " sats=" + visible + " used=" + used
+                + " sats=" + s.visible + " used=" + s.used
+                + " watching=" + watching + " flowed=" + satFlowed + " stopped=" + satStopped
                 + " healing=" + healing + " used_recovery=" + recoveryUsed + " last=" + lastResult;
     }
 
     @Override public void onDestroy() {
+        destroyed = true;
         main.removeCallbacksAndMessages(null);
         if (worker != null) {
             worker.removeCallbacksAndMessages(null);

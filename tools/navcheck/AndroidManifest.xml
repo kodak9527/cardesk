@@ -8,6 +8,8 @@
  <queries><package android:name="com.hozonauto.launcher"/></queries>
  <application android:allowBackup="false" android:label="导航定位守护">
   <service android:name=".Probe" android:foregroundServiceType="location" android:exported="true" android:permission="android.permission.DUMP"/>
+  <!-- 守护服务对外导出：高德回前台时用它把守护叫醒。没有调试入口，
+       恢复动作还要系统权限，做不到就直接跳过，外部调用唤不起任何越权动作。 -->
   <service android:name=".Heal" android:foregroundServiceType="location" android:exported="true"/>
  </application>
 </manifest>

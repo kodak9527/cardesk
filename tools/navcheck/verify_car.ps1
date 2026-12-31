@@ -3,8 +3,7 @@
 
 用法：
   powershell -NoProfile -ExecutionPolicy Bypass -File tools/navcheck/verify_car.ps1
-  powershell ... -Step shell    只做权限/通道诊断
-  powershell ... -Step heal     只跑恢复阶梯
+  powershell ... -Step guard    只装守护并看它的自报状态
   powershell ... -Step amap     只装新版高德并截图
   powershell ... -Step nav      只装新版高德、进导航页、截图
 
@@ -52,23 +51,16 @@ function Shot([string]$name) {
 if (-not (Connect $Serial $WaitMinutes)) { exit 1 }
 
 Say ("adbd uid = " + (Sh "id -u").Trim() + "  (0 means root)")
-Say ("su = " + (Sh "which su").Trim())
 
-if ($Step -eq 'shell' -or $Step -eq 'all') {
+if ($Step -eq 'guard' -or $Step -eq 'all') {
     Say "install navcheck"
     & adb -s $Serial install -r -g $NavCheckApk | Out-String | Write-Host
-    Sh "am start-foreground-service -n com.cardesk.navcheck/.Heal --es foreground 1 --es mode shell" | Write-Host
-    Start-Sleep -Seconds 4
+    Sh "am start-foreground-service -n com.cardesk.navcheck/.Heal --es foreground 1" | Write-Host
+    Start-Sleep -Seconds 5
+    Sh "am start-foreground-service -n com.cardesk.navcheck/.Heal --es mode dump" | Write-Host
+    Start-Sleep -Seconds 3
     Write-Host (Sh "logcat -d -s NavHeal:I | tail -12")
     GnssFingerprint 'before'
-}
-
-if ($Step -eq 'heal' -or $Step -eq 'all') {
-    Say "run recovery ladder"
-    Sh "am start-foreground-service -n com.cardesk.navcheck/.Heal --es mode ladder" | Write-Host
-    Start-Sleep -Seconds 45
-    Write-Host (Sh "logcat -d -s NavHeal:I | tail -25")
-    GnssFingerprint 'after ladder'
 }
 
 if ($Step -eq 'amap' -or $Step -eq 'nav' -or $Step -eq 'all') {
@@ -76,7 +68,7 @@ if ($Step -eq 'amap' -or $Step -eq 'nav' -or $Step -eq 'all') {
     Sh "am force-stop com.autonavi.amapautolite" | Write-Host
     & adb -s $Serial install -r $AmapApk | Out-String | Write-Host
     Sh "am start --user 0 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p com.autonavi.amapautolite" | Write-Host
-    Start-Sleep -Seconds 8
+    Start-Sleep -Seconds 10
     Shot 'amap_home.png'
 }
 
