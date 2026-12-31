@@ -20,7 +20,6 @@ import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 
-import java.io.FileWriter;
 import java.io.PrintWriter;
 import java.lang.reflect.Method;
 
@@ -28,9 +27,9 @@ import java.lang.reflect.Method;
  * 定位自愈守护。跑在 com.cardesk.navcheck 自己的 uid 下，
  * 这样即便高德进程被系统杀掉，守护依然活着能把定位救回来。
  *
- * 它不碰车机底层：只调用原厂应用自己用的那套厂商权限接口
- * （android.app.HozonPermissionManager，具名服务 "hozon_permission"），
- * 动作与用户在原厂设置里手动"关闭定位 -> 打开定位 -> 选 364 天"完全一致。
+ * 它不碰车机底层：不改系统分区、不改 SELinux、不改系统设置文件、不重启车机。
+ * 恢复阶梯从软到硬：换一次 provider 会话 -> 下发厂商扩展命令 ->
+ * 最后才是重启 GNSS HAL 服务（这一步由用户明确授权，每次停摆只做一次）。
  */
 public class Heal extends Service {
 
@@ -40,6 +39,8 @@ public class Heal extends Service {
     static final String VENDOR_SERVICE = "hozon_permission";
     static final String VENDOR_SWITCH = "SWITCH_PERMISSION_LOCATION_CHECKED";
     static final String VENDOR_AUTH_TIME = "SENSOR_LOCATION_AUTHORIZED_TIME";
+    /** 高德离开前台多久后守护自行退出 */
+    static final long IDLE_EXIT_MS = 20 * 60 * 1000L;
 
     final Handler main = new Handler(Looper.getMainLooper());
     HandlerThread workerThread;
@@ -49,13 +50,19 @@ public class Heal extends Service {
     PrintWriter history;
 
     volatile long obsStartAt, lastFixAt, lastSatAt, lastHealAt, healStartAt;
+    /** 高德最近一次回到前台的时刻；超过这个空闲时间后守护自行退出，避免常驻通知 */
+    volatile long lastForegroundAt;
     volatile int visible, used;
     volatile boolean healing;
+    /** 本次停摆是否已经自愈过；引擎恢复后清零 */
+    volatile boolean recoveryUsed;
     volatile String lastResult = "none";
 
     final LocationListener listener = new LocationListener() {
         @Override public void onLocationChanged(Location location) {
             lastFixAt = SystemClock.elapsedRealtime();
+            // 系统 GPS 重新出点，说明这次停摆结束了，允许下一次停摆再触发
+            recoveryUsed = false;
         }
         @Override public void onProviderEnabled(String provider) { }
         @Override public void onProviderDisabled(String provider) { }
@@ -94,13 +101,29 @@ public class Heal extends Service {
             worker.post(this::monitor);
         }
         if (intent != null) {
+            if (intent.getIntExtra("foreground", 0) == 1) {
+                lastForegroundAt = SystemClock.elapsedRealtime();
+            }
             String mode = intent.getStringExtra("mode");
-            if ("grant".equals(mode) || "revokegrant".equals(mode)) {
-                worker.post(() -> runHeal("manual:" + mode, mode));
+            if ("ladder".equals(mode)) {
+                worker.post(() -> runRecovery("manual:ladder"));
+            } else if ("cycle".equals(mode)) {
+                worker.post(() -> {
+                    GnssActions.providerCycle(lm);
+                    Log.i(TAG, "manual provider cycle " + snapshot());
+                });
+            } else if ("hal".equals(mode)) {
+                worker.post(() -> {
+                    boolean ok = GnssActions.restartHal();
+                    Log.i(TAG, "manual HAL restart ok=" + ok + " " + snapshot());
+                });
+            } else if ("adbroot".equals(mode)) {
+                worker.post(() -> {
+                    String out = AdbShell.run("id -u", 5000);
+                    Log.i(TAG, "adbd uid=" + (out == null ? "null" : out.trim()));
+                });
             } else if ("dump".equals(mode)) {
                 Log.i(TAG, "dump " + snapshot());
-            } else if ("diag".equals(mode)) {
-                worker.post(this::dumpVendor);
             }
         }
         return START_STICKY;
@@ -130,11 +153,17 @@ public class Heal extends Service {
     /** 主循环：判定是否需要自愈。 */
     void monitor() {
         long now = SystemClock.elapsedRealtime();
+        // 高德长时间不在前台且没有正在进行的自愈：守护自行退出，避免常驻通知
+        if (!healing && lastForegroundAt != 0 && now - lastForegroundAt > IDLE_EXIT_MS) {
+            Log.i(TAG, "idle, guard exits " + snapshot());
+            stopSelf();
+            return;
+        }
         int decision = HealPolicy.decide(now, obsStartAt, lastFixAt, lastSatAt, visible, used,
-                masterOn(), vendorOn(), healing, healStartAt, lastHealAt);
+                masterOn(), vendorOn(), healing, healStartAt, lastHealAt, recoveryUsed);
         if (decision == HealPolicy.TRIGGER) {
             Log.i(TAG, "TRIGGER " + snapshot());
-            runHeal("policy", "revokegrant");
+            runRecovery("policy");
             return;
         }
         worker.postDelayed(this::monitor, 5000);
@@ -157,123 +186,52 @@ public class Heal extends Service {
     }
 
     /**
-     * 执行自愈。mode:
-     *   grant       只重新授权
-     *   revokegrant 先撤销再授权（等价于原厂"关闭定位 -> 打开定位 -> 选 364 天"）
+     * 恢复阶梯：
+     *   1) 让 gps provider 完整停一次再起，换一次与 HAL 的会话
+     *   2) 下发厂商 GNSS 扩展命令
+     *   3) 重启 GNSS HAL 服务（用户授权：每次停摆只做一次）
+     * 每一步之后都等系统 GPS 真的出新定位才算成功。
      */
-    void runHeal(String reason, String mode) {
+    void runRecovery(String reason) {
         long t0 = SystemClock.elapsedRealtime();
         healing = true;
         healStartAt = t0;
         lastHealAt = t0;
-        String before = snapshot();
-        Log.i(TAG, "HEAL begin reason=" + reason + " mode=" + mode + " " + before);
-
-        boolean revoked = true;
-        boolean granted = true;
-        if ("revokegrant".equals(mode)) {
-            revoked = vendorCall("revoke", PERM_FINE);
-            revoked &= vendorCall("revoke", PERM_COARSE);
-            sleep(3000);
-        }
-        granted = vendorCall("grant", PERM_FINE);
-        granted &= vendorCall("grant", PERM_COARSE);
-        // 让原厂设置页里的开关状态与实际一致（写不进去就算了，权限本身已经生效）
-        writeGlobalInt(VENDOR_SWITCH, 1);
-        writeGlobalLong(VENDOR_AUTH_TIME, System.currentTimeMillis());
+        recoveryUsed = true;
+        Log.i(TAG, "RECOVERY begin reason=" + reason + " " + snapshot());
 
         boolean recovered = false;
-        long deadline = t0 + HealPolicy.HEAL_WAIT_MS;
-        while (SystemClock.elapsedRealtime() < deadline) {
-            sleep(2000);
-            if (lastFixAt > t0) { recovered = true; break; }
+        GnssActions.providerCycle(lm);
+        recovered = waitFix(t0, 25_000);
+        Log.i(TAG, "RECOVERY step1 providerCycle recovered=" + recovered);
+
+        if (!recovered) {
+            GnssActions.extraCommands(lm);
+            recovered = waitFix(t0 + 25_000, 25_000);
+            Log.i(TAG, "RECOVERY step2 extraCommands recovered=" + recovered);
         }
+        if (!recovered) {
+            boolean restarted = GnssActions.restartHal();
+            recovered = waitFix(t0 + 50_000, 90_000);
+            Log.i(TAG, "RECOVERY step3 halRestart restarted=" + restarted + " recovered=" + recovered);
+        }
+
         healing = false;
-        lastResult = "recovered=" + recovered + " revoke=" + revoked + " grant=" + granted;
-        Log.i(TAG, "HEAL end " + lastResult + " " + snapshot());
-        write("HEAL " + reason + " mode=" + mode + " " + lastResult + " " + snapshot());
+        lastResult = "recovered=" + recovered;
+        Log.i(TAG, "RECOVERY end " + lastResult + " " + snapshot());
+        write("RECOVERY " + reason + " " + lastResult + " " + snapshot());
 
         worker.postDelayed(this::monitor, 5000);
     }
 
-    /** 调厂商权限管理器的隐藏接口（实现见 Vendor.smali）。 */
-    boolean vendorCall(String method, String permission) {
-        try {
-            if ("grant".equals(method)) {
-                Vendor.grant(this, permission);
-            } else if ("revoke".equals(method)) {
-                Vendor.revoke(this, permission);
-            } else {
-                return false;
-            }
-            Log.i(TAG, "vendor " + method + "(" + permission + ") ok");
-            return true;
-        } catch (Throwable t) {
-            Log.w(TAG, "vendor " + method + " failed: " + t);
-            return false;
+    /** 等待系统 GPS 出现比 from 更新的定位。 */
+    boolean waitFix(long from, long durationMs) {
+        long deadline = SystemClock.elapsedRealtime() + durationMs;
+        while (SystemClock.elapsedRealtime() < deadline) {
+            GnssActions.sleep(2000);
+            if (lastFixAt > from) return true;
         }
-    }
-
-    /** 隐藏 API 的方法不一定是 public，getDeclaredMethod + setAccessible 更稳。 */
-    static Method findMethod(Class<?> cls, String name, Class<?>... args) {
-        try {
-            Method m = cls.getDeclaredMethod(name, args);
-            m.setAccessible(true);
-            return m;
-        } catch (Throwable ignored) { }
-        try {
-            Method m = cls.getMethod(name, args);
-            m.setAccessible(true);
-            return m;
-        } catch (Throwable ignored) { }
-        return null;
-    }
-
-    static String describe(Method m) {
-        StringBuilder sb = new StringBuilder();
-        sb.append(m.getName()).append('(');
-        Class<?>[] ps = m.getParameterTypes();
-        for (int i = 0; i < ps.length; i++) {
-            if (i > 0) sb.append(',');
-            sb.append(ps[i].getName());
-        }
-        sb.append(") -> ").append(m.getReturnType().getName());
-        return sb.toString();
-    }
-
-    /** 把厂商权限管理器的方法签名全部打出来，便于对照。 */
-    void dumpVendor() {
-        try {
-            Object svc = getSystemService(VENDOR_SERVICE);
-            Log.i(TAG, "vendor svc=" + (svc == null ? "null" : svc.getClass().getName()));
-            if (svc == null) return;
-            Class<?> cls = svc.getClass();
-            Log.i(TAG, "vendor super=" + cls.getSuperclass() + " ifaces=" + java.util.Arrays.toString(cls.getInterfaces()));
-            for (Method m : cls.getDeclaredMethods()) {
-                Log.i(TAG, "vendor declared " + describe(m));
-            }
-            for (Method m : cls.getMethods()) {
-                Log.i(TAG, "vendor public " + describe(m));
-            }
-        } catch (Throwable t) {
-            Log.w(TAG, "dumpVendor failed", t);
-        }
-    }
-
-    void writeGlobalInt(String key, int value) {
-        try {
-            Settings.Global.putInt(getContentResolver(), key, value);
-        } catch (Throwable t) {
-            Log.w(TAG, "putInt " + key + " failed: " + t);
-        }
-    }
-
-    void writeGlobalLong(String key, long value) {
-        try {
-            Settings.Global.putLong(getContentResolver(), key, value);
-        } catch (Throwable t) {
-            Log.w(TAG, "putLong " + key + " failed: " + t);
-        }
+        return false;
     }
 
     void write(String line) {
@@ -288,15 +246,7 @@ public class Heal extends Service {
                 + " fixAge=" + (lastFixAt == 0 ? "none" : String.valueOf(now - lastFixAt))
                 + " satAge=" + (lastSatAt == 0 ? "none" : String.valueOf(now - lastSatAt))
                 + " sats=" + visible + " used=" + used
-                + " healing=" + healing + " last=" + lastResult;
-    }
-
-    static void sleep(long ms) {
-        try {
-            Thread.sleep(ms);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
+                + " healing=" + healing + " used_recovery=" + recoveryUsed + " last=" + lastResult;
     }
 
     @Override public void onDestroy() {

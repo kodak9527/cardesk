@@ -1,7 +1,7 @@
 $ErrorActionPreference='Stop'
 $dest="$env:LOCALAPPDATA/Cardesk/NavCheck"
 New-Item -Type Directory -Force -Path $dest | Out-Null
-Copy-Item "$PSScriptRoot/Probe.java","$PSScriptRoot/Heal.java","$PSScriptRoot/HealPolicy.java","$PSScriptRoot/HealPolicyTest.java","$PSScriptRoot/Vendor.java","$PSScriptRoot/AndroidManifest.xml" $dest
+Copy-Item "$PSScriptRoot/Probe.java","$PSScriptRoot/Heal.java","$PSScriptRoot/HealPolicy.java","$PSScriptRoot/HealPolicyTest.java","$PSScriptRoot/Vendor.java","$PSScriptRoot/AdbShell.java","$PSScriptRoot/AdbShellTest.java","$PSScriptRoot/GnssActions.java","$PSScriptRoot/AndroidManifest.xml" $dest
 Push-Location $dest
 try {
 $jar=(Resolve-Path (Join-Path (Split-Path (Get-Command d8).Source) '../../platforms/android-33/android.jar')).Path
@@ -14,7 +14,7 @@ Write-Output "PSScriptRoot=[$PSScriptRoot] stubExists=$(Test-Path "$PSScriptRoot
 javac -encoding UTF-8 -d "$work/stubout" "$PSScriptRoot/stub/android/app/HozonPermissionManager.java"
 if($LASTEXITCODE){throw "stub build failed"}
 # 2) 编译应用代码
-javac -encoding UTF-8 -cp "$jar;$work/stubout" -d $work Probe.java Heal.java HealPolicy.java HealPolicyTest.java Vendor.java
+javac -encoding UTF-8 -cp "$jar;$work/stubout" -d $work Probe.java Heal.java HealPolicy.java HealPolicyTest.java Vendor.java AdbShell.java AdbShellTest.java GnssActions.java
 if($LASTEXITCODE){throw "build failed"}
 java -cp $work com.cardesk.navcheck.HealPolicyTest
 if($LASTEXITCODE){throw "unit test failed"}

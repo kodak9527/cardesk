@@ -35,6 +35,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class Hmi implements ServiceConnection {
     private static final String TAG = "CardeskHmi";
+    private static long lastGuardStart;
     private static final String ROOT = "com.hozonauto.maplibs.INavi";
     private static final String INFO = "com.hozonauto.maplibs.navinfo.INavInfoService";
     private static final ConcurrentHashMap<LocationListener, Handler> sinks = new ConcurrentHashMap<>();
@@ -191,6 +192,7 @@ public final class Hmi implements ServiceConnection {
             if (!foreground) resumedCheck = true;
             resumed++;
             foreground = true;
+            startGuard(a.getApplicationContext());
         }
         @Override public void onActivityPaused(Activity a) {
             resumed = Math.max(0, resumed - 1);
@@ -211,6 +213,27 @@ public final class Hmi implements ServiceConnection {
         worker.post(this::setup);
         worker.post(this::tick);
         Log.i(TAG, "worker started process=" + process);
+    }
+
+    /**
+     * 启动独立进程里的定位自愈守护（com.cardesk.navcheck）。
+     * 守护跑在自己的 uid 下，高德进程被系统杀掉时它依然活着。
+     * 守护自己判断是否需要自愈，高德这边只负责在回到前台时把它叫醒。
+     */
+    private static void startGuard(Context app) {
+        if (app == null) return;
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastGuardStart < 60000L) return;
+        lastGuardStart = now;
+        try {
+            Intent intent = new Intent();
+            intent.setComponent(new ComponentName("com.cardesk.navcheck", "com.cardesk.navcheck.Heal"));
+            intent.putExtra("foreground", 1);
+            app.startForegroundService(intent);
+            Log.i(TAG, "location guard requested");
+        } catch (Throwable t) {
+            Log.w(TAG, "location guard unavailable", t);
+        }
     }
 
     private static String processName() {
