@@ -26,7 +26,8 @@ primary = methods("classes.dex")
 secondary = methods("classes2.dex")
 prefixes = ("Lcom/autonavi/amapauto/Cardesk", "Lcom/cardesk/hmi/")
 links = {m for m in primary if m.startswith(prefixes)}
-assert len(links) == 7 and links <= secondary, links
+assert len(links) == 8 and links <= secondary, links
+assert "Lcom/cardesk/hmi/Hmi;->observeGps(Landroid/location/LocationListener;Landroid/location/Location;)V" in links
 assert "Landroid/view/View;->setSystemUiVisibility(I)V" not in primary
 for m in sorted(links):
     print("Verified",m)

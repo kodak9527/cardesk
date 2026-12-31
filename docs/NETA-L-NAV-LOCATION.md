@@ -21,7 +21,7 @@
 
 1. **主源**：Android 系统定位（LocationManager，WGS-84）
 2. **补偿源**：原厂高德定位接口（NaviService → INavInfoService → getLastLocation()，GCJ-02）
-3. 补偿只在系统定位失效或冻结时启用，系统定位正常时完全不介入。
+3. 12 月 31 日修订后，系统 GPS 点在 3 秒内就暂停补偿。坐标相同但时间持续更新的系统点也优先。详见文末。
 
 ## 原厂定位接口（实车验证）
 
@@ -46,7 +46,7 @@
 补丁内 Coords.inverse() 做 GCJ-02 → WGS-84 反算，实车样本误差从 514.6 m 收敛到 84.7 m，
 剩余差值与时间差（38 秒行驶位移）吻合。
 
-## 补偿触发条件
+## 早期版本的补偿触发条件（12 月 30 日白天）
 
 全部满足才下发，避免伪装成实时定位：
 
@@ -185,7 +185,7 @@ GPS 的 WGS-84 坐标比较；补丁内部换算后两路位置差仅 1–5 m（
 
 新版高德车标不跟随，必须手动进系统设置重新打开定位开关并重新授权才恢复。
 
-### 根因
+### 当晚的观察
 
 以下现场由补丁自带的独立订阅抓取，不依赖任何手动操作：
 
@@ -195,22 +195,21 @@ GPS 的 WGS-84 坐标比较；补丁内部换算后两路位置差仅 1–5 m（
                      last location satellites=2 maxCn0=16 meanCn0=15
 
 - 系统定位开关、权限、provider 全部正常，订阅者都在。
-- GPS 硬件只有 2 颗星、C/N0 16（正常室外为 20–22 星、50–53），无法解算。
+- 最后一个缓存位置的附加字段为 2 颗星、最高 C/N0 16。该值无法描述缓存停止更新后的实时卫星信号。
 - 系统 lastKnownLocation 长期冻结在旧值上，年龄持续增长。
 - 高德注册 GPS 监听后 0.13–0.27 秒内自行注销并不再注册（attached 紧跟 detached）。
-  用户手动拨一次定位开关，系统发出 `android.location.PROVIDERS_CHANGED`，高德才重新注册。
+  用户曾报告手动切换定位后恢复。没有同步证据证明注销原因或广播的具体作用。
 - 旧补丁的 gpsPresent 只判断 lastKnownLocation 是否存在，把"系统已停摆"误判成"系统正常"，
   原厂补偿分支因此永远启动不了。
 
-结论：断点在系统 GPS 无输出，不在高德自身。高德发现收不到定位就放弃注册，补丁随之失去
-回调通道，只能等用户手动重启系统定位。
+可以确认当时 Android GPS 没有新点。缺少实时卫星状态和接收机侧记录，无法区分遮挡、休眠唤醒异常或其他原因。
 
 ### 修正
 
 1. gpsPresent 改为以独立订阅的实际回调为准（systemAlive），lastKnownLocation 只在系统活着时
    作为取值来源。系统停摆时按"无系统定位"处理，原厂自洽锚点 pure 立即建立。
 2. 车辆静止时每 5 秒送一次原厂当前坐标（仅系统停摆时），避免高德停在"定位中"。
-   推送的是原厂每秒轮询的当前读数，不是刷新历史坐标的时间戳。
+   原厂返回值没有采样时间。补点的时间是应用读取时间，重复读到相同坐标时无法确认原厂是否仍在更新。
 3. 自动恢复守护（无界面，无需用户操作）：
    - 补丁自己向系统订阅 GPS，只用于判断系统是否还在出定位。
    - 记录高德上一次注册的 provider / minTime / minDistance / listener / looper。
@@ -236,5 +235,137 @@ GPS 的 WGS-84 坐标比较；补丁内部换算后两路位置差仅 1–5 m（
 
 ### 仍然存在的边界
 
-补丁无法让 GPS 硬件重新收到卫星信号。系统停摆期间位置来自原厂融合定位，系统 GPS 恢复后
-自动回归主源。如果原厂接口本身也停止输出，补丁不会伪造位置。
+补丁不能强制接收机恢复。原厂接口返回空值时停止补点。即使接口可读，重复的静止点也可能来自缓存。
+
+## 室外仍在补点与车头指向（2026-12-31）
+
+08:37–08:41 实车旧版 9.1.0.600087，主进程与定位服务进程均有 GPS 订阅。
+
+    gpsOn=true systemAlive=false knownAge=39434533 gpsFix=false hmi=true moving=53 pure=true monitorFixAge=none
+    HMI listener delivered
+    mStarted=true mFixInterval=1000
+    Number of location reports: 3108
+    Number of CN0 reports: 3185
+
+多次采样中两项计数保持不变，缓存位置已接近 11 小时。行驶期间实际有原厂补点。无法用缓存附带的卫星数判断当前天空可见性，也不能证明卫星接收机损坏。
+
+### 应用内修订
+
+- 旧版只在相邻两点距离达到 3 米时提供方向。AutoLite 的 GPS 数据转换直接把 `Location.getBearing()` 写入 `LocGnss.course`，缺省读数为 0°。低速时可能反复指北。
+- 通过连续位移的东西、南北分量计算航迹角。优先最近 3 米，低速允许在 4–6.5 秒内用方向一致、净位移至少 1.5 米的轨迹。移动中没有有效方向时暂缓发送。停车沿用最近可信方向，短距离低速反向位移抑制突然掉头。采样中断或坐标跳变时清空历史。
+- 航迹角与实际车头方向在倒车时可能不同。没有挡位或绝对航向，静止冷启动时方向未知，仍允许提供位置。真实系统 GPS 回调保持原样。
+- 系统缓存、独立监听、高德 GPS 监听入口分别检查 `elapsedRealtimeNanos`，任一路出现 3 秒以内的有效系统点就停止补点，发送队列在回调前再次检查。应用内补点不计入系统 GPS 回调。
+- 主进程在前台且独立监听无新点时，每 120 秒重订一次自身监听。回前台或长时间采样中断时可提前重试，最短间隔 30 秒。未切换系统定位开关、修改权限、读取串口或重启系统服务。
+
+### 诊断字段
+
+| 字段 | 含义 |
+|---|---|
+| `knownAge` / `monitorFixAge` / `sdkGpsAge` | 系统缓存、独立监听、高德 GPS 监听收到的真实定位点年龄，单位毫秒 |
+| `svUsedTotal` | 主进程最近 3 秒内 GNSS 回调报告的参与解算数 / 总数。无新回调为 `unknown` |
+| `source=GPS` | 高德 GPS 监听入口收到新鲜系统点 |
+| `source=GPS_PENDING` | 系统有新点，暂未在高德监听入口观察到，暂停原厂补点 |
+| `source=HMI` | 最近 6.5 秒内调用了高德监听器，当前没有新鲜系统点 |
+| `source=WAIT` | 暂无上述证据 |
+
+以上字段描述应用入口。地图渲染结果与实体车头方向仍需实车比对。
+
+### 本机验证
+
+候选包 SHA-256 为 `b3c08334328cfeba53b6a448fe4b78e8a10debf68ec61e5524b8740bd6e8f8d8`。签名证书与车上旧包一致。
+
+Android 33 车机模拟器的测试应用加载候选包两个 DEX，使用 AutoLite 的 SystemGpsProvider 和 GpsLocationManager 分发定位。测试应用用模拟原厂服务提供一段低速转弯轨迹。实测向东 90.20°，转南后 180.00°，短暂反向再停车仍为 180.00°，移动中的补点均带方向。恢复模拟器 GPS 后，监听入口显示 `source=GPS`，随后 20 条系统回调期间原厂补点为 0。该测试未覆盖实车卫星接收、地图画面和绝对车头方向。
+
+
+## 定位停摆的取证与自愈可行性（2026-12-31 13:20–14:10）
+
+### 停摆指纹（两个独立进程互证）
+
+高德补丁进程与独立守护进程各自持一份 GNSS 状态回调，观测完全一致：
+
+    diag ... systemAlive=false gpsFix=false hmi=true svUsedTotal=0/23 source=HMI
+    NavHeal: sats=21 used=0 satAge<3s
+
+即：**GNSS 引擎活着并持续上报卫星状态，可见 20 颗以上卫星，但参与解算的卫星恒为 0**，
+系统 GPS 随之不再产出定位。此时 dumpsys location 中 gps / fused / passive 三个 provider
+的 last location 全为 null。系统侧一切正常：location_mode=3、gps provider enabled=true、
+有活跃订阅、三项定位权限均在 granted 状态。
+
+最后一条有效系统定位停在 12-30 11:36，当次解算本身就只有 2 颗卫星、maxCn0=15（弱解）。
+
+### 已证伪的唤醒手段（逐项实测）
+
+以下手段全部在实车上执行过，CN0 与 location 报告计数始终停在 5476 / 5589 无变化：
+
+| 手段 | 结果 |
+|---|---|
+| settings put secure location_mode 0 再置 3（provider 完整停启，HAL 重新 setCallback） | 无效 |
+| cmd location send-extra-command gps force_time_injection | 无效（HAL mTopHalCapabilities=0x0，未真正下发） |
+| cmd location send-extra-command gps force_psds_injection | 无效 |
+| cmd location send-extra-command gps delete_aiding_data | 无效 |
+| cmd location send-extra-command gps reinitialize | 无效 |
+| cmd location send-extra-command gps reset / restart / power_cycle / resume / start / stop / inject_time / set_aiding_data / clear_aiding_data | 无效 |
+| settings put global SWITCH_PERMISSION_LOCATION_CHECKED 0 再置 1 | 无效 |
+| am force-stop com.autonavi.amapautolite（让 HAL 收到一次干净注销） | 无效 |
+| 原厂设置应用完整手动流程（见下） | 无效 |
+
+GNSS HAL 守护进程 android.hardware.gnss@1.0-service 的 pid 自停摆以来未变，厂商 GPS 信息服务
+android.hardware.gpsinfo@1.0-service 独立运行。系统时钟经网络校时正常，当天 04:19 校准过一次，
+不存在时间跳变。
+
+### 原厂手动流程的实测效果
+
+用 uiautomator 驱动原厂设置应用（com.hozon.settings / .MainActivity），在系统页完成
+"关闭定位 -> 确认 -> 打开定位 -> 选 364 天 -> 确定"，状态变化逐项核对通过：
+
+- Settings.Global.SWITCH_PERMISSION_LOCATION_CHECKED 由 1 变 0 再变回 1
+- Settings.Global.SENSOR_LOCATION_AUTHORIZED_TIME 清零后写入当前时间
+- 高德的 ACCESS_FINE_LOCATION 由 granted=false 变回 granted=true
+- 关闭定位时高德进程被杀，授权后由桌面重新拉起
+- Settings.Secure.LOCATION_MODE 全程为 3，原厂不写这个键
+
+**但 GNSS 没有恢复**，AOSP 三个 provider 的 last location 仍为 null。也就是说用户此前那次
+"手动恢复"里的权限周期这一环，在今天的实测中并不能唤醒 GNSS 引擎。
+
+### 厂商隐藏接口在本站框架里并不存在
+
+原厂设置应用通过具名系统服务 hozon_permission 取 android.app.HozonPermissionManager，
+再调用 grantRuntimePermission / revokeRuntimePermission。实测：
+
+- 该服务可以取到，返回对象类名确为 android.app.HozonPermissionManager
+- 反射查 getDeclaredMethods 返回空（ART 把隐藏方法从反射列表中过滤掉）
+- 用编译期桩类让 javac 生成 invoke-virtual 直接调用，报
+  NoSuchMethodError: No virtual method revokeRuntimePermission(Ljava/lang/String;)V in class
+  Landroid/app/HozonPermissionManager; or its super classes
+- 该类在 /system/framework/framework.jar 里确实不含这两个方法
+
+即原厂设置应用自己点按钮时，这一步其实也是失败的；真正生效的是 Settings.Global 写入与
+车属性 HZ_REX_MODE_SET(0x21400647)。普通应用写 Settings.Global 会被拒（需 WRITE_SECURE_SETTINGS，
+只有特权应用 com.hozon.settings 拥有），写不了就只能走原厂 UI 或特权应用。
+
+### 原厂设置页的自动化节点图（供无障碍服务实现使用）
+
+在系统页实测可用的节点序列，全部按 resource-id 定位，与文案无关：
+
+| 步骤 | 定位方式 | 实测 bounds |
+|---|---|---|
+| 进入系统页 | 左侧标签 tvTabText 文本为 系统 | 708,839 - 858,872 |
+| 定位开关 | resource-id=locationSwitch | 978,465 - 1044,501 |
+| 关闭确认弹窗 | standard_dialog 内 tv_title 为 确认关闭定位权限，正文 若关闭此权限，您将无法享受完整的智能服务 | 弹窗 945,321 - 1569,675 |
+| 弹窗确认 | resource-id=primary_btn | 1017,555 - 1245,627 |
+| 授权弹窗 | standard_dialog 内 tv_title 为 定位授权时长 | 同上 |
+| 授权时长选项 | resource-id=item_value，文本 120天 / 364天 | 1250,440 - 1308,466 / 1250,500 - 1311,526 |
+| 授权确认 | resource-id=primary_btn（未选时长时 enabled=false，选中后为 true） | 1017,555 - 1245,627 |
+
+取消按钮为 secondary_btn（1269,555 - 1497,627）。
+
+### 停摆判定器与守护进程
+
+新增 tools/navcheck，守护进程跑在独立 uid 的 com.cardesk.navcheck 下，高德被杀不影响它：
+
+- 判定器 HealPolicy 为纯逻辑，可离线单测。停摆条件：GNSS 状态回调仍在流动、可见卫星不少于 4、
+  参与解算卫星为 0、且系统 GPS 超过 3 分钟没有新定位。可见卫星少于 4 视为地库或遮挡，不触发，
+  避免在地库误动作。定位开关被用户关闭时不干预。连续触发有 15 分钟冷却。
+- 单元测试 HealPolicyTest 覆盖 14 项断言，含地库、用户主动关闭、引擎仍在解算、GNSS 状态流本身停止、
+  观察时间不足、自愈进行中、冷却期等分支，并做过反向验证（去掉关键判定条件后测试立即失败）。
+- 守护进程实测能在高德进程被杀后继续存活并持续上报停摆指纹。

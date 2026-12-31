@@ -20,6 +20,14 @@ $s=$s -replace '(->requestLocationUpdates\([^\r\n]+)', ('$1' + "`n    invoke-sta
 if(([regex]::Matches($s,'Lcom/cardesk/hmi/Hmi;')).Count -ne 3){throw 'hook mismatch'}
 [IO.File]::WriteAllText((Resolve-Path $provider).Path,$s)
 }
+# Observe actual AutoLite GPS callbacks. Both arguments are low registers here.
+$listener='road-base/com/amap/location/f/b/a/b/a$a.smali'
+$s=Get-Content $listener -Raw -Encoding utf8
+$entry='(?m)(^\.method public onLocationChanged\(Landroid/location/Location;\)V\r?\n    \.registers 6\r?\n)'
+if(([regex]::Matches($s,$entry)).Count -ne 1){throw 'GPS listener entry mismatch'}
+$observe='    invoke-static {p0, p1}, Lcom/cardesk/hmi/Hmi;->observeGps(Landroid/location/LocationListener;Landroid/location/Location;)V'
+$s=[regex]::Replace($s,$entry,('$1'+$observe+"`n"))
+[IO.File]::WriteAllText((Resolve-Path $listener).Path,$s)
 # Route legacy visibility requests through the mode selected by the map button.
 $chrome='Lcom/autonavi/amapauto/CardeskChrome;'
 $viewRx='invoke-virtual \{(\w+), (\w+)\}, Landroid/view/View;->setSystemUiVisibility\(I\)V'
@@ -40,10 +48,11 @@ Write-Host "chrome calls: $views views, $windows windows"
 if($views -ne 25 -or $windows -ne 22){throw 'Unexpected map SDK calls'}
 java -Xmx2g -cp '*' org.jf.smali.Main a road-base -o road-primary.dex; Check-Build
 $classes=New-Item -ItemType Directory -Path ("road-code/"+[guid]::NewGuid().ToString('N')) -Force
-javac -encoding UTF-8 -cp $jar -d $classes.FullName "$src/Hmi.java" "$src/Coords.java" "$src/CardeskFullscreenHelper.java" "$src/CardeskChrome.java"; Check-Build
+javac -encoding UTF-8 -cp $jar -d $classes.FullName "$src/Hmi.java" "$src/Coords.java" "$src/FixPolicy.java" "$src/CardeskFullscreenHelper.java" "$src/CardeskChrome.java"; Check-Build
 $cls = (Get-ChildItem $classes.FullName -Recurse -Filter *.class).FullName
 d8 --min-api 26 --lib $jar --output road-code $cls; Check-Build
-javac -encoding UTF-8 -cp "$($classes.FullName);$jar" -d $classes.FullName "$src/ChromeTest.java"; Check-Build
+javac -encoding UTF-8 -cp "$($classes.FullName);$jar" -d $classes.FullName "$src/ChromeTest.java" "$src/FixPolicyTest.java"; Check-Build
+java -cp $classes.FullName com.cardesk.hmi.FixPolicyTest; Check-Build
 java -cp "$($classes.FullName);$jar" com.autonavi.amapauto.ChromeTest; Check-Build
 python "$src/package_chrome.py"; Check-Build
 zipalign -f -p 4 road-raw.apk road-aligned.apk; Check-Build

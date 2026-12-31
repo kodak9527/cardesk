@@ -8,6 +8,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
+import android.location.GnssStatus;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
@@ -25,8 +26,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * 定位链路守护。
  *
- * 数据面：系统 GPS 为主源，原厂 INavInfoService 为补偿源，补偿只在系统定位冻结或缺失时启动，
- *         推送的是原厂真实坐标，不刷新历史时间戳伪造实时定位。
+ * 数据面：系统 GPS 为主源，只有系统定位过期或缺失时才向应用补充原厂 INavInfoService 读数。
  *
  * 守护面：高德向系统注册 GPS 监听后可能立刻注销且不再注册（用户手动拨一次定位开关才会恢复）。
  *         本类自带一个独立于高德的系统定位订阅，只用来判断"系统是否还在正常出定位"。
@@ -39,10 +39,18 @@ public final class Hmi implements ServiceConnection {
     private static final String INFO = "com.hozonauto.maplibs.navinfo.INavInfoService";
     private static final ConcurrentHashMap<LocationListener, Handler> sinks = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<LocationListener, Wrapper> wrappers = new ConcurrentHashMap<>();
-    private static Hmi instance;
+    private static volatile Hmi instance;
+    private static final ThreadLocal<Location> injecting = new ThreadLocal<>();
+    // 原厂补点的 provider 名也是 "gps"，SDK 若异步分发就绕开了 injecting。
+    // 用一个独立标记让补点在任何路径下都不会被当成系统 GPS 点。
+    private static final String COMPENSATED = "cardesk.hmi.compensated";
+
+    private static boolean compensated(Location fix) {
+        Bundle extras = fix == null ? null : fix.getExtras();
+        return extras != null && extras.getBoolean(COMPENSATED);
+    }
 
     // 守护参数
-    private static final long SYSTEM_FRESH_MS = 15000; // 监控订阅多久内收到定位算"系统正常"
     private static final long QUIET_MS = 20000;         // 高德注销后多久没重新注册算异常
     private static final long BACKOFF_MS = 45000;       // 两次自动恢复的最小间隔
     private static final long WINDOW_MS = 600000;       // 自动恢复次数统计窗口
@@ -59,7 +67,14 @@ public final class Hmi implements ServiceConnection {
     private volatile boolean bound;
     private LocationManager lm;
     private Monitor monitor;
-    private volatile long lastMonitorFixAt;
+    private final FixPolicy course = new FixPolicy();
+    private long lastMonitorFixAt, lastSatelliteAt;
+    private int satellites, used;
+    private volatile long lastSdkFixAt;
+    private volatile long lastSystemFixAt;
+    private Location monitorFix;
+    private boolean statusAttached;
+    private volatile boolean resumedCheck;
     private long lastMonitorTry;
     private volatile boolean foreground;
     private int resumed;
@@ -71,8 +86,9 @@ public final class Hmi implements ServiceConnection {
     private boolean gaveUp;
     private int hmiStreak;
 
-    private long bindingAt, previousAt, anchorAt, stillAt, lastDiag, lastDelivered;
-    private Location previous, still, anchor, pure;
+    private long bindingAt, previousAt, anchorAt, lastDiag;
+    private volatile long lastDelivered, lastDeliveryLog;
+    private Location previous, anchor, pure;
     private long pureAt;
     private int moving;
 
@@ -92,15 +108,51 @@ public final class Hmi implements ServiceConnection {
         }
     }
 
-    /** 独立于高德的系统定位订阅，只用于判断系统是否还在出定位。 */
+    private static long gpsTime(Location fix, long now) {
+        if (fix == null) return 0;
+        boolean real = FixPolicy.systemFix(fix.getProvider(), fix.isFromMockProvider(), compensated(fix));
+        if (!real) return 0;
+        long time = fix.getElapsedRealtimeNanos() / 1000000;
+        return time > 0 && time <= now ? time : 0;
+    }
+
+    /** Called at the AutoLite GPS listener entry, before the SDK dispatches the point. */
+    public static void observeGps(LocationListener listener, Location fix) {
+        Hmi h = instance;
+        if (h == null || !sinks.containsKey(listener) || injecting.get() == fix) return;
+        if (compensated(fix)) return;   // 这是我们补进去的原厂点，不是系统 GPS
+        long now = SystemClock.elapsedRealtime();
+        long at = gpsTime(fix, now);
+        if (FixPolicy.fresh(now, at)) h.lastSdkFixAt = Math.max(at, h.lastSdkFixAt);
+    }
+
+    private final GnssStatus.Callback satelliteStatus = new GnssStatus.Callback() {
+        @Override public void onSatelliteStatusChanged(GnssStatus status) {
+            lastSatelliteAt = SystemClock.elapsedRealtime();
+            satellites = status.getSatelliteCount();
+            used = 0;
+            for (int i = 0; i < satellites; i++) if (status.usedInFix(i)) used++;
+        }
+        @Override public void onStopped() { lastSatelliteAt = 0; }
+    };
+
+    /** Use the fix timestamp, never the arrival time of a delayed callback. */
     private final class Monitor implements LocationListener {
         @Override public void onLocationChanged(Location location) {
-            lastMonitorFixAt = SystemClock.elapsedRealtime();
+            long now = SystemClock.elapsedRealtime();
+            long at = gpsTime(location, now);
+            if (this != monitor || !FixPolicy.fresh(now, at) || at <= lastMonitorFixAt) return;
+            lastMonitorFixAt = at;
+            monitorFix = new Location(location);
+            lastSystemFixAt = Math.max(at, lastSystemFixAt);
         }
         @Override public void onStatusChanged(String provider, int status, Bundle extras) { }
         @Override public void onProviderEnabled(String provider) { }
         @Override public void onProviderDisabled(String provider) {
-            lastMonitorFixAt = 0;
+            if (this != monitor) return;
+            monitorFix = null;
+            lastMonitorFixAt = lastSystemFixAt = lastSdkFixAt = lastSatelliteAt = 0;
+            course.reset();
             Log.w(TAG, "monitor: gps provider disabled");
         }
     }
@@ -136,6 +188,7 @@ public final class Hmi implements ServiceConnection {
         @Override public void onActivityCreated(Activity a, Bundle b) { }
         @Override public void onActivityStarted(Activity a) { }
         @Override public void onActivityResumed(Activity a) {
+            if (!foreground) resumedCheck = true;
             resumed++;
             foreground = true;
         }
@@ -186,7 +239,11 @@ public final class Hmi implements ServiceConnection {
         if (looper == null) return;
         sinks.put(listener, new Handler(looper));
         Hmi h = instance;
-        if (h != null) h.remember(new Registration(provider, minTime, minDistance, listener, looper));
+        if (h != null) {
+            Wrapper old = wrappers.remove(listener);
+            if (old != null) h.dropWrapper(old);
+            h.remember(new Registration(provider, minTime, minDistance, listener, looper));
+        }
         Log.i(TAG, "GPS listener attached sinks=" + sinks.size()
                 + " minTime=" + minTime + " minDist=" + minDistance);
     }
@@ -259,7 +316,7 @@ public final class Hmi implements ServiceConnection {
     }
 
     private void attachMonitor() {
-        if (lm == null || monitor != null) return;
+        if (lm == null) return;
         lastMonitorTry = SystemClock.elapsedRealtime();
         try {
             if (!lm.isProviderEnabled("gps")) {
@@ -271,11 +328,18 @@ public final class Hmi implements ServiceConnection {
                 Log.w(TAG, "monitor blocked: ACCESS_FINE_LOCATION not granted");
                 return;
             }
-            monitor = new Monitor();
-            lm.requestLocationUpdates("gps", 1000, 0, monitor, worker.getLooper());
-            Log.i(TAG, "monitor attached");
+            // Replace only our own subscription. Leave the original SDK listener
+            // and every other location client alone, including on failed retries.
+            Monitor old = monitor;
+            Monitor next = new Monitor();
+            lm.requestLocationUpdates("gps", 1000, 0, next, worker.getLooper());
+            monitor = next;
+            if (old != null) lm.removeUpdates(old);
+            Log.i(TAG, old == null ? "monitor attached" : "monitor resubscribed");
+            if (!serviceProcess && !statusAttached) {
+                statusAttached = lm.registerGnssStatusCallback(satelliteStatus, worker);
+            }
         } catch (Throwable t) {
-            monitor = null;
             Log.w(TAG, "monitor attach failed", t);
         }
     }
@@ -329,15 +393,14 @@ public final class Hmi implements ServiceConnection {
         if (reviveCheckAt != 0 && now >= reviveCheckAt) {
             reviveCheckAt = 0;
             Wrapper w = lastReg == null ? null : wrappers.get(lastReg.listener);
-            boolean systemAlive = lastMonitorFixAt != 0 && now - lastMonitorFixAt < SYSTEM_FRESH_MS;
+            boolean systemAlive = freshGps(now);
             boolean delivered = w != null && w.lastAt != 0;
             Log.i(TAG, "revive verify systemAlive=" + systemAlive + " wrapperDelivered=" + delivered
                     + " sinks=" + sinks.size() + " wrappers=" + wrappers.size());
             // 系统本身停摆时收不到回调是正常的，此时补偿通道仍然可用，不算失败。
             if (systemAlive && !delivered) snapshot("revive-ineffective");
         }
-        if (monitor != null && now - lastMonitorTry > 60000
-                && (lastMonitorFixAt == 0 || now - lastMonitorFixAt > 60000)
+        if (monitor != null && now - lastMonitorTry > 60000 && !freshGps(now)
                 && now - lastSilentSnapshot > 300000) {
             lastSilentSnapshot = now;
             snapshot("system-gps-silent");
@@ -359,7 +422,7 @@ public final class Hmi implements ServiceConnection {
             }
             return;
         }
-        boolean systemFresh = lastMonitorFixAt != 0 && now - lastMonitorFixAt < SYSTEM_FRESH_MS;
+        boolean systemFresh = freshGps(now);
         // 系统停摆时重新注册同样收不到系统回调，但仍然必须注册：补偿推送需要高德的监听对象作为通道。
         boolean hmiAlive = hmiStreak >= HMI_STREAK;
         if (!systemFresh && !hmiAlive) return;      // 系统和原厂都没数据：不是高德断链
@@ -389,11 +452,8 @@ public final class Hmi implements ServiceConnection {
             lm.requestLocationUpdates(r.provider, r.minTime, r.minDistance, w, r.looper);
             wrappers.put(r.listener, w);
             sinks.put(r.listener, new Handler(r.looper));
-            previous = null;
-            anchor = null;
-            pure = null;
-            still = null;
-            moving = 0;
+            // The OEM track continues while the SDK listener is absent. Do not
+            // discard its last reliable direction just because the sink changed.
             reviveCheckAt = now + VERIFY_MS;
             Log.i(TAG, "REVIVED provider=" + r.provider + " minTime=" + r.minTime
                     + " minDist=" + r.minDistance + " sinks=" + sinks.size());
@@ -429,7 +489,8 @@ public final class Hmi implements ServiceConnection {
         }
         bound = false;
         info = null;
-        previous = still = anchor = pure = null;
+        previous = anchor = pure = null;
+        course.reset();
         moving = 0;
         hmiStreak = 0;
         Log.i(TAG, "disconnected");
@@ -463,7 +524,7 @@ public final class Hmi implements ServiceConnection {
                     l.setLongitude(w[1]);
                     return l;
                 }
-                Log.w(TAG, "implausible coordinate " + x + "," + y);
+                Log.w(TAG, "implausible OEM coordinate");
             }
             return null;
         } catch (Exception e) {
@@ -475,13 +536,14 @@ public final class Hmi implements ServiceConnection {
         }
     }
 
+    private boolean freshGps(long now) {
+        return FixPolicy.fresh(now, lastSystemFixAt) || FixPolicy.fresh(now, lastSdkFixAt);
+    }
+
     private void tick() {
         try {
             long now = SystemClock.elapsedRealtime();
-
-            // 0. 守护：系统定位是否还在出、高德是否还在监听。
             if (monitor == null && now - lastMonitorTry > 10000) attachMonitor();
-            watch(now);
 
             // 1. 始终保持与原厂导航服务的连接，与 GPS 开关、监听器数量无关。
             if (info == null && now - bindingAt > 5000) {
@@ -498,17 +560,22 @@ public final class Hmi implements ServiceConnection {
                 Log.i(TAG, "bind attempt result=" + bound);
             }
 
-            // 2. 系统定位仅作为主数据源和时效判断依据，不参与连接决策。
+            // 2. Only deliver while the user permits precise location.
             boolean providerOn = false;
             try {
                 providerOn = lm != null && lm.isProviderEnabled("gps");
             } catch (Exception ignored) { }
-            Location g = null;
-            if (providerOn) {
-                try {
-                    g = lm.getLastKnownLocation("gps");
-                } catch (Exception ignored) { }
+            if (!providerOn || !granted(Manifest.permission.ACCESS_FINE_LOCATION)) {
+                previous = anchor = pure = monitorFix = null;
+                lastMonitorFixAt = lastSystemFixAt = lastSdkFixAt = 0;
+                hmiStreak = moving = 0;
+                course.reset();
+                return;
             }
+            Location g = null;
+            try {
+                g = lm.getLastKnownLocation("gps");
+            } catch (Exception ignored) { }
             Location h = null;
             if (info != null) {
                 try {
@@ -520,14 +587,24 @@ public final class Hmi implements ServiceConnection {
             hmiStreak = h != null ? hmiStreak + 1 : 0;
 
             long t = SystemClock.elapsedRealtime();
-            // 系统是否还在出定位，以独立订阅的实际回调为准。
-            // lastKnownLocation 会长期冻结在旧值上，只看它是否存在会把"系统已停摆"误判成"系统正常"，
-            // 那样原厂补偿分支永远启动不了。
-            boolean systemAlive = lastMonitorFixAt != 0 && t - lastMonitorFixAt < SYSTEM_FRESH_MS;
-            boolean gpsPresent = systemAlive && g != null;
-            long knownAge = g != null ? t - g.getElapsedRealtimeNanos() / 1000000 : -1;
-            long age = gpsPresent ? knownAge : Long.MAX_VALUE;
+            // Whichever source sees a fresh fix first wins, even when the monitor
+            // callback is late. Do not use the age of a callback for a cached fix.
+            long knownAt = gpsTime(g, t);
+            long knownAge = knownAt == 0 ? -1 : t - knownAt;
+            if (lastMonitorFixAt > knownAt) g = monitorFix;
+            long gpsAt = Math.max(lastMonitorFixAt, knownAt);
+            lastSystemFixAt = Math.max(lastSystemFixAt, gpsAt);
+            boolean gpsPresent = FixPolicy.fresh(t, gpsAt);
+            boolean systemAlive = freshGps(t);
+            if (systemAlive) pure = null;
             float gap = gpsPresent && h != null ? h.distanceTo(g) : Float.MAX_VALUE;
+            boolean resumedNow = resumedCheck || (previousAt > 0 && t - previousAt > 15000);
+            resumedCheck = false;
+            if (monitor != null && foreground && !serviceProcess
+                    && FixPolicy.retry(t, lastMonitorTry, lastMonitorFixAt, resumedNow)) {
+                attachMonitor();
+            }
+            watch(t);
 
             if (t - lastDiag > 10000) {
                 lastDiag = t;
@@ -538,15 +615,20 @@ public final class Hmi implements ServiceConnection {
                         + " gap=" + (gap == Float.MAX_VALUE ? "none" : String.valueOf((int) gap))
                         + " moving=" + moving + " anchor=" + (anchor != null) + " pure=" + (pure != null)
                         + " monitorFixAge=" + (lastMonitorFixAt == 0 ? "none" : String.valueOf(t - lastMonitorFixAt))
+                        + " sdkGpsAge=" + (lastSdkFixAt == 0 ? "none" : String.valueOf(t - lastSdkFixAt))
+                        + " svUsedTotal=" + (FixPolicy.fresh(t, lastSatelliteAt) ? used + "/" + satellites : "unknown")
+                        + " source=" + (FixPolicy.fresh(t, lastSdkFixAt) ? "GPS"
+                            : systemAlive ? "GPS_PENDING"
+                            : lastDelivered != 0 && t - lastDelivered < 6500 ? "HMI" : "WAIT")
                         + " revive=" + reviveCount);
             }
 
-            if (h == null || sinks.isEmpty()) return;
+            if (h == null) return;
             if (t - now > 700 || previous == null || t - previousAt > 2500) {
                 previous = t - now > 700 ? null : h;
                 previousAt = t;
                 moving = 0;
-                still = null;
+                course.reset();
                 anchor = null;
                 pure = null;
                 return;
@@ -557,31 +639,26 @@ public final class Hmi implements ServiceConnection {
             previous = h;
             previousAt = t;
             if (dt < 700 || step > 55 * dt / 1000f) {
+                course.reset();
                 moving = 0;
                 anchor = null;
                 pure = null;
                 return;
             }
-            moving = step >= 1 ? moving + 1 : 0;
-            if (gpsPresent && (g.isFromMockProvider() || age < 0)) {
-                anchor = null;
-                pure = null;
-                return;
-            }
-            if (gpsPresent && (still == null || still.distanceTo(g) > 2)) {
-                still = g;
-                stillAt = t;
-            }
+            course.step(t, dt, step, old.bearingTo(h));
+            moving = step >= FixPolicy.MIN_STEP ? moving + 1 : 0;
 
             // 3. 可信基准有两种来源：
             //    GPS 校验锚点：系统定位新鲜且与原厂坐标差距 < 25m，证明坐标系换算一致。
             //    原厂自洽锚点：系统定位完全没有数据（重启后缓存清空、地库无解），
             //                  无法与系统坐标比对，改用原厂坐标自身的运动一致性判断。
-            if (gpsPresent && age < 2000 && gap < 25 && g.hasAccuracy() && g.getAccuracy() < 35) {
+            if (gpsPresent && t - gpsAt < 2000 && gap < 25 && g.hasAccuracy() && g.getAccuracy() < 35) {
                 anchor = h;
                 anchorAt = t;
-                pure = null;
-            } else if (!gpsPresent && pure == null) {
+                if (g.hasSpeed() && g.hasBearing()) course.gps(g.getBearing(), g.getSpeed());
+            }
+            if (systemAlive || sinks.isEmpty()) return;
+            if (anchor == null && pure == null) {
                 pure = h;
                 pureAt = t;
             }
@@ -602,36 +679,41 @@ public final class Hmi implements ServiceConnection {
                 pure = null;
                 return;
             }
-            if (moving < 2) {
-                // 系统停摆时，即使车辆静止也定期送一次原厂当前位置，
-                // 否则高德一直停在"定位中"、车标不出现。
-                if (gpsPresent) return;
+            if (moving == 0) {
                 if (t - lastStillPush < 5000) return;
                 lastStillPush = t;
+            } else if (!course.readyToMove(moving)) {
+                return;
             }
-            boolean frozen = gpsPresent && still != null && t - stillAt > 4000 && gap > 30;
-            if (gpsPresent && age < 3000 && !frozen) return;
             if (base.distanceTo(h) > 30 * (t - baseAt) / 1000f + 50) return;
 
             h.setTime(System.currentTimeMillis());
             h.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
             h.setAccuracy(30f);
-            if (step >= 3) {
-                h.setSpeed(step * 1000f / dt);
-                h.setBearing(old.bearingTo(h));
-            }
+            h.setSpeed(course.speed());
+            if (Float.isFinite(course.bearing())) h.setBearing(course.bearing());
             final long stamp = t;
             final Location payload = new Location(h);
             sinks.forEach((listener, handler) -> handler.post(() -> {
-                if (sinks.get(listener) != handler || SystemClock.elapsedRealtime() - stamp > 1200) return;
+                long dispatchAt = SystemClock.elapsedRealtime();
+                if (sinks.get(listener) != handler || dispatchAt - stamp > 1200 || freshGps(dispatchAt)) return;
                 try {
-                    listener.onLocationChanged(new Location(payload));
-                    if (stamp - lastDelivered > 5000) {
-                        lastDelivered = stamp;
-                        Log.i(TAG, "HMI listener delivered");
+                    Location copy = new Location(payload);
+                    Bundle mark = new Bundle();
+                    mark.putBoolean(COMPENSATED, true);
+                    copy.setExtras(mark);
+                    injecting.set(copy);
+                    listener.onLocationChanged(copy);
+                    lastDelivered = stamp;
+                    if (stamp - lastDeliveryLog > 5000) {
+                        lastDeliveryLog = stamp;
+                        Log.i(TAG, "HMI listener delivered bearing=" + payload.hasBearing()
+                                + " moving=" + (payload.getSpeed() > 0));
                     }
                 } catch (RuntimeException e) {
                     Log.w(TAG, "listener rejected", e);
+                } finally {
+                    injecting.remove();
                 }
             }));
         } catch (Exception e) {
