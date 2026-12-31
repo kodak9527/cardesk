@@ -533,3 +533,12 @@ CardeskFullscreenHelper 在非全屏时给 content 同时加**顶部**系统状�
 
 整个高德地图面（含 native 自绘的导航页状态条）整体下移一个状态栏高度，
 主界面 / 巡航 / 导航中三个界面一次到位，不用再逐页打补丁。
+
+### navcheck 新版装车验证（2026-12-31）
+
+按独立审查重做的定位守护已装车：
+- 独立 uid `10051`（`com.cardesk.navcheck`），不走 root 通道；
+- `am start-foreground-service -n com.cardesk.navcheck/.Heal` 拉起后进程存活，
+  日志 `NavHeal: watching gps provider`，检测链路正常；
+- 恢复动作仍被系统权限墙挡住（没有 WRITE_SECURE_SETTINGS），按新策略跳过并如实记录，
+  不空等 45s、不消耗本次恢复机会。
