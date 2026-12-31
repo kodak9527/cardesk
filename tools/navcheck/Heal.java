@@ -117,10 +117,16 @@ public class Heal extends Service {
                     boolean ok = GnssActions.restartHal();
                     Log.i(TAG, "manual HAL restart ok=" + ok + " " + snapshot());
                 });
-            } else if ("adbroot".equals(mode)) {
+            } else if ("shell".equals(mode) || "adbroot".equals(mode)) {
                 worker.post(() -> {
-                    String out = AdbShell.run("id -u", 5000);
-                    Log.i(TAG, "adbd uid=" + (out == null ? "null" : out.trim()));
+                    String su = Su.run("id -u", 6000);
+                    String adb = AdbShell.run("id -u", 5000);
+                    String pid = GnssActions.pidFromProc();
+                    Shell channel = Shell.pick();
+                    Log.i(TAG, "su uid=" + (su == null ? "null" : su.trim())
+                            + " adbd uid=" + (adb == null ? "null" : adb.trim())
+                            + " hal pid=" + (pid == null ? "null" : pid)
+                            + " channel=" + (channel == null ? "none" : channel.name()));
                 });
             } else if ("dump".equals(mode)) {
                 Log.i(TAG, "dump " + snapshot());
