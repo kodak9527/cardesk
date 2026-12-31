@@ -372,6 +372,10 @@ android.hardware.gpsinfo@1.0-service 独立运行。系统时钟经网络校时�
 
 ### 导航中界面的右上角 GPS 胶囊：改动一直在包里，只是从没上过车
 
+> **更正（2026-12-31 19:30）**：本节把 0x20700AB9 当成导航页、把 0x207004CD 当成状态栏，
+> 这两个判断都是错的（控件 id 与名字的映射关系见文末"控件 id 认错了"一节）。
+> 实际改到的是 POI 底栏页里的分隔线，导航页根本没被改到。
+
 12-31 13:14 与 13:57 的两张导航截图（navrun.png、cur_screen.png）上，右上角仍然重叠：
 原厂系统信息条（图标 + 13:13 时钟，y 约 0 到 70）与高德自己的时钟加无信号图标（y 约 45 到 95）叠在一起。
 此前的判断是"导航中界面改不动"，其实是**改动根本没上过车**：
@@ -415,3 +419,66 @@ tools/navcheck/verify_car.ps1 把"车机醒来的第一轮验证"固化成脚本
 连接（车机休眠时一直重连）-> 报 adbd 与 su 的权限 -> 装 navcheck -> 跑恢复阶梯 ->
 装新版高德 -> 截图。分 shell、heal、amap、nav 四步，可单独执行。
 
+
+## 右上角胶囊：控件 id 认错了，整轮改动打在了分隔线上（2026-12-31 19:00–19:30）
+
+独立审查（Codex gpt-6.3-astra，换 provider 避免自审自签）指出"导航页补丁没生效"，
+复核后确认根因不在车机，而在**我们一直用错的控件 id**。
+
+### 名字表在 so 里，id 不等于控件名
+
+libcmb_Common.so 的 0x821A9E 处有一块 GFrame 名字块：4269 个控件名的结束偏移表 +
+字符串池（0x825D76 起）。控件 id 与名字的对应关系是
+
+    name(id) = names[(id & 0xFFFF) + 1]
+
+此前脚本假设"名字按 id 顺序排列"，把 0x20700393 当成 cl_custom_gps_bar_graph，
+于是**整轮都在改错对象**：
+
+| id | 之前以为 | 实际是 |
+|---|---|---|
+| 0x207004CD | cl_top_status_ar | **siv_line（分隔线）** |
+| 0x20700393 | cl_custom_gps_bar_graph | **fl_group_up（顶部总容器）** |
+| 0x207003D8 | gps_bar_search | ms_statusbar |
+| 0x20700AB9 | 导航页 | **fl_actionbar_btnbar_poiinfo（POI 底栏）** |
+| 0x2070039F | 巡航页 | **fl_trip_actionmap（导航页）** |
+| 0x20700A80 | 未知 | **fl_trip_actionmap_cruise（巡航页）** |
+| 0x20700AF5 | 未知 | **fl_mainscreen_actionmap（主界面地图页）** |
+
+那 15 处"改导航/巡航页"的补丁，实际改的是 POI 底栏页面里的分隔线位置——
+所以既没让导航页的胶囊下移，也没弄坏别的页面。地图页之所以"生效"，
+是因为那里恰好改的是 fl_group_up（顶部总容器），胶囊挂在它下面跟着一起下移了。
+
+### 三个界面的真实结构
+
+以控件名重新梳理（位置是页面绝对坐标；没有自己顶边的视图继承父行的顶边）：
+
+| 界面 | 页面 | 状态栏所在容器 | 容器顶边 | 状态栏视图 |
+|---|---|---|---|---|
+| 主界面 | fl_mainscreen_actionmap | fl_group_up | inset_24 → inset_80 | ms_statusbar |
+| 导航中 | fl_trip_actionmap | fl_div_status | **inset_0（没动）** | ms_statusbar |
+| 巡航 | fl_trip_actionmap_cruise | fl_group_status | 无（继承 fl_group_up） | ms_statusbar |
+
+导航页的胶囊挂在 fl_div_status 下，而 fl_div_status 自己钉在 inset_0，
+所以把 fl_group_up 往下挪是挪不动的——要改的是 fl_div_status。
+
+### 修正后的补丁目标（package_chrome.py 改为按控件名定位）
+
+| 页面 | 块 | 视图 | 原顶边 | 新顶边 |
+|---|---|---|---|---|
+| fl_mainscreen_actionmap | 0x312477 | fl_group_up | inset_24 | inset_80 |
+| fl_search_actionmap_default | 0xE6BE67 | ms_statusbar | inset_24 | inset_80 |
+| fl_trip_actionmap_naviend | 0x9AE10E | ms_statusbar | inset_24 | inset_80 |
+| fl_trip_actionmap | 0x8696EC | fl_div_status | inset_0 | inset_80 |
+| fl_trip_actionmap_cruise | 0x7276AA | fl_group_up | inset_61 | inset_80 |
+| fl_trip_actionmap_route | 0xDDAF71 | ms_statusbar | inset_0 | inset_80 |
+| fl_road_rescue | 0xB13E94 | ms_statusbar | inset_0 | inset_80 |
+
+补丁器现在按"页面名 + 控件名"定位，并强制校验原值必须与预期一致，
+不符就报错退出——不会再出现"改到别的控件却没人发现"。
+
+### 装车快迭代回路
+
+车机上应用把原生库解压在 /data/app/.../lib/arm/，直接替换那一份 .so 即可生效，
+不用每次推 143MB 的 APK。实测：替换后 md5 变化，重启应用后仍是补丁后的版本
+（PackageManager 不会重新解包）。定位守卫因此可以在车上逐项验证。

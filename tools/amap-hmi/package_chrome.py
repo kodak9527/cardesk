@@ -1,4 +1,16 @@
-"""Adjust the AutoLite 9.1.0.600087 compiled GFrame layout, never its code or shared dimensions."""
+"""Adjust the AutoLite 9.1.0.600087 compiled GFrame layout, never its code or shared dimensions.
+
+The GFrame blocks live in lib/armeabi-v7a/libcmb_Common.so.  A block starts with
+the page id and then one row per view: [view id][attribute...].  Positions are
+absolute page coordinates; a view without its own position inherits the
+position of the row above it in the tree.
+
+View ids are internal to the layout engine (0x2070xxxx) and must not be
+hard-coded: the engine keeps a name table inside the same library that maps
+them to control names (fl_group_up, ms_statusbar, ...).  The patcher therefore
+locates every row by control name and checks the page name, so a wrong id can
+never be patched silently again.
+"""
 import hashlib
 from struct import pack_into, unpack_from
 from pathlib import Path
@@ -11,71 +23,96 @@ SOURCE_HASH = "5d40ae7656d41409929986445407351a1fb130aa6e1ba42f04c1c5c8517c079d"
 TOP, VIEW_ID = 0x10800174, 0x10800022
 INSET_24, INSET_80 = 0x202000A3, 0x20200311
 INSET_61, INSET_0 = 0x2020003D, 0x20200000
-TOP_STATUS = 0x207004CD       # cl_top_status_ar
-# offset -> (page id, view id, expected current gf_positionTop inset)
-# The map, search and arrival pages carry the status bar in the group that also
-# owns the car icon. The route and cruise pages show the same GPS status bar but
-# pin it with a different inset, so each of them needs its own entry.
-TARGETS = {
-    3220599: (0x20700AF5, 0x20700393, INSET_24),
-    10150158: (0x2070099D, 0x207003D8, INSET_24),
-    15122023: (0x20700BA2, 0x207003D8, INSET_24),
-    0x8696EC: (0x2070039F, 0x20700393, INSET_61),
-    0x7276AA: (0x20700A80, 0x20700393, INSET_61),
-    0x11DD826: (0x2070081D, 0x2070040B, INSET_0),
-}
-# The top status bar of the driving pages is pinned flush against the top edge
-# and therefore collides with the vehicle notification bar. Move every instance
-# below the notification bar.
-for _off, _page in (
-    (0x0F24F1, 0x20700AB9), (0x171981, 0x20700AB9),
-    (0x260383, 0x20700B6A), (0x88390B, 0x20700B6A),
-    (0x48AFBA, 0x207008A2), (0x748855, 0x207008A2),
-    (0x6BB12C, 0x207003A7), (0x12AD4A1, 0x207003A7),
-    (0x7DF0A6, 0x207008D7), (0xDE08EB, 0x207008D7),
-    (0x944FC5, 0x20700AFC), (0xC0D7B7, 0x207009A9),
-    (0xF2AADC, 0x20700C3C), (0x11741CF, 0x20700AF9),
-    (0x11DACB5, 0x20700C83),
-):
-    TARGETS[_off] = (_page, TOP_STATUS, INSET_0)
+# Name table inside the library: magic/size/version header followed by the
+# count of names and the table of end offsets into the string pool.
+NAME_BLOCK, NAME_POOL = 0x821A9E, 0x825D76
+
+# (page name, block offset, view name, expected current positionTop)
+# The car's own notification bar owns the top strip of the main screen, so the
+# map pages must keep their status bar below it.  The nav page pins the status
+# bar inside fl_div_status, which still sits flush against the top edge, and
+# the route/rescue pages carry the status bar itself flush.
+TARGETS = [
+    ("fl_mainscreen_actionmap", 0x312477, "fl_group_up", INSET_24),
+    ("fl_search_actionmap_default", 0xE6BE67, "ms_statusbar", INSET_24),
+    ("fl_trip_actionmap_naviend", 0x9AE10E, "ms_statusbar", INSET_24),
+    ("fl_trip_actionmap", 0x8696EC, "fl_div_status", INSET_0),
+    ("fl_trip_actionmap_cruise", 0x7276AA, "fl_group_up", INSET_61),
+    ("fl_trip_actionmap_route", 0xDDAF71, "ms_statusbar", INSET_0),
+    ("fl_road_rescue", 0xB13E94, "ms_statusbar", INSET_0),
+]
+
+
+def load_names(data):
+    """Control names of the layout engine, indexed by resource id."""
+    magic, size, version = unpack_from("<III", data, NAME_BLOCK)
+    if (magic, version) != (0x518, 3):
+        raise ValueError("Unexpected name block")
+    words = unpack_from(f"<{size//4}I", data, NAME_BLOCK)
+    count = words[8]
+    names, prev = [], 0
+    for end in words[9:9+count]:
+        names.append(data[NAME_POOL+prev:NAME_POOL+end].rstrip(b"\x00").decode("utf-8", "replace"))
+        prev = end
+    return names
+
+
+def view_name(names, view_id):
+    if (view_id >> 16) != 0x2070:
+        return None
+    index = (view_id & 0xFFFF) + 1
+    return names[index] if 0 <= index < len(names) else None
+
+
+def parse_block(data, offset):
+    magic, size, version = unpack_from("<III", data, offset)
+    if (magic, version) != (0x518, 3):
+        raise ValueError("Unexpected GFrame block")
+    words = unpack_from(f"<{size//4}I", data, offset)
+    pos = 5 + words[4]*2  # numeric literals
+    for _ in range(2):    # XML tag names and string literals
+        pos += 2 + words[pos+1] + words[pos]//4
+    pos += 1 + words[pos]
+    n = words[pos]
+    if pos + 1 + 3*n > len(words):
+        raise ValueError("Unexpected GFrame attribute table")
+    keys = words[pos+1:pos+1+n]
+    types = words[pos+1+n:pos+1+2*n]
+    values_at = pos+1+2*n
+    return keys, types, words[values_at:values_at+n], values_at, n
+
+
+def find_row(names, keys, values, n, want):
+    """Index of the attribute row of the named view, or None."""
+    starts = [k for k in range(n) if keys[k] == VIEW_ID]
+    for index, start in enumerate(starts):
+        if view_name(names, values[start]) != want:
+            continue
+        end = starts[index+1] if index+1 < len(starts) else n
+        return start, end
+    return None
 
 
 def adjust(data):
     if hashlib.sha256(data).hexdigest() != SOURCE_HASH:
         raise ValueError("Unrecognized AutoLite resource version")
+    names = load_names(data)
     out = bytearray(data)
-    skipped = []
-    for offset, (page, target, current) in TARGETS.items():
-        magic, size, version = unpack_from("<III", data, offset)
-        if (magic, version) != (0x518, 3):
-            raise ValueError("Unexpected GFrame block")
-        words = unpack_from(f"<{size//4}I", data, offset)
-        pos = 5 + words[4]*2  # numeric literals
-        for _ in range(2):    # XML tag names and string literals
-            pos += 2 + words[pos+1] + words[pos]//4
-        pos += 1 + words[pos]
-        n = words[pos]
-        keys = words[pos+1:pos+1+n]
-        types = words[pos+1+n:pos+1+2*n]
-        values_at = pos+1+2*n
-        values = words[values_at:values_at+n]
-        if (keys[0], values[0]) != (VIEW_ID, page):
-            raise ValueError(f"Unexpected page {values[0]:x}")
-        # Anchor on the view's own id row. The same id can also appear as an
-        # ordinary attribute value, so the first occurrence is not reliable.
-        row = next((k for k in range(n) if keys[k] == VIEW_ID and values[k] == target), None)
-        if row is None:
-            raise ValueError(f"View {target:x} not found in page {page:x}")
-        stop = next((k for k in range(row+1,n) if keys[k]==VIEW_ID), n)
-        top = next((k for k in range(row, stop) if keys[k]==TOP), None)
+    for page, offset, view, current in TARGETS:
+        keys, types, values, values_at, n = parse_block(data, offset)
+        if view_name(names, values[0]) != page:
+            raise ValueError(f"Block {offset:x} is not page {page}")
+        found = find_row(names, keys, values, n, view)
+        if found is None:
+            raise ValueError(f"View {view} not found in page {page}")
+        start, end = found
+        top = next((k for k in range(start+1, end) if keys[k] == TOP), None)
         if top is None:
-            skipped.append((hex(offset), hex(page), hex(target)))
-            continue
+            raise ValueError(f"View {view} in page {page} has no own position")
         if types[top] != 5 or values[top] != current:
-            raise ValueError("Unexpected placement")
+            raise ValueError(f"Unexpected placement of {view} in page {page}")
         pack_into("<I", out, offset+4*(values_at+top), INSET_80)
-    if skipped:
-        print("skipped targets without own position:", skipped)
+        print(f"moved {page}/{view} top {hex(current)} -> {hex(INSET_80)}")
     return out
 
 

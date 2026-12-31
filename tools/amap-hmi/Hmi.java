@@ -225,12 +225,29 @@ public final class Hmi implements ServiceConnection {
         long now = SystemClock.elapsedRealtime();
         if (now - lastGuardStart < 60000L) return;
         lastGuardStart = now;
+        sendGuardIntent(app, "resume");
+    }
+
+    /**
+     * 前台心跳。一次长时间导航里 Activity 不会重新 resumed，
+     * 守护会以为高德早就退到后台、20 分钟后自行退出。
+     * 所以前台期间定时叫醒一次守护，让它知道车还在用导航。
+     */
+    private void heartbeatGuard() {
+        if (ctx == null || !foreground) return;
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastGuardStart < 300000L) return;
+        lastGuardStart = now;
+        sendGuardIntent(ctx, "heartbeat");
+    }
+
+    private static void sendGuardIntent(Context app, String why) {
         try {
             Intent intent = new Intent();
             intent.setComponent(new ComponentName("com.cardesk.navcheck", "com.cardesk.navcheck.Heal"));
             intent.putExtra("foreground", 1);
             app.startForegroundService(intent);
-            Log.i(TAG, "location guard requested");
+            Log.i(TAG, "location guard requested why=" + why);
         } catch (Throwable t) {
             Log.w(TAG, "location guard unavailable", t);
         }
@@ -567,6 +584,7 @@ public final class Hmi implements ServiceConnection {
         try {
             long now = SystemClock.elapsedRealtime();
             if (monitor == null && now - lastMonitorTry > 10000) attachMonitor();
+            heartbeatGuard();
 
             // 1. 始终保持与原厂导航服务的连接，与 GPS 开关、监听器数量无关。
             if (info == null && now - bindingAt > 5000) {
