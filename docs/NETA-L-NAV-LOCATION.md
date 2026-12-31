@@ -482,3 +482,54 @@ libcmb_Common.so 的 0x821A9E 处有一块 GFrame 名字块：4269 个控件名�
 车机上应用把原生库解压在 /data/app/.../lib/arm/，直接替换那一份 .so 即可生效，
 不用每次推 143MB 的 APK。实测：替换后 md5 变化，重启应用后仍是补丁后的版本
 （PackageManager 不会重新解包）。定位守卫因此可以在车上逐项验证。
+
+### 更正：导航页的胶囊不是 GFrame 视图，改布局改不动（2026-12-31 实车复验）
+
+上一节"导航页要改 fl_div_status"的结论不成立。在车机上做了 6 组对照实验，
+每组都改完 .so、重启高德、截图比对，结论是**导航页的胶囊不接受任何 GFrame
+属性改动**：
+
+| 实验 | 改动 | 结果 |
+|---|---|---|
+| E1 | 导航页 ms_statusbar 加 positionTop=80 | 胶囊不动 |
+| E2 | 导航页 ms_statusbar 尺寸属性 80 -> 0x2020037f | 胶囊不动 |
+| E3 | 导航页 ms_statusbar 位置键换成 0x1080015d | 胶囊不动 |
+| E4 | 导航页 fl_group_up 顶边 61 -> 80 | 胶囊不动 |
+| E5 | 导航页另外 4 个块（0x176fb6 / 0x137f96e 等）的 fl_group_up 全部加顶边 | 胶囊不动 |
+| 对照 | 回滚到纯原始 .so（md5 d0721cba…） | 胶囊位置与补丁版**完全一样** |
+
+最后一条同时排除了"补丁本身破坏了 GFrame 解析"这个可能。
+为了做这些实验，车机上建立了一条秒级回路：本地算出 .so 内字节偏移 ->
+用 dd bs=1 seek=... conv=notrunc 原地改写 -> 车机 md5 与本地预测值逐字节吻合。
+
+#### 那个胶囊到底是什么
+
+放大截图后，导航页右上角是一个深色圆角块，里面有两行：
+第一行 "4G + 信号格 + 时间"，第二行 "WiFi 图标 + 时间"。
+
+- 回桌面（HOME）后，**第一行仍在**（位置不变），而**第二行连同深色背景一起消失**。
+  第一行是车机系统状态栏（com.hozonauto.systemui 的 HzStatusBar，
+  mFrame=[0,0][1920,60]），第二行才是高德画的。
+- 所以"胶囊与通知栏重合"的实质是：**高德自己画的那一行压在系统状态栏上**，
+  两行挤进同一个深色圆角背景里，看起来像一条。
+
+#### 为什么 GFrame 管不到它
+
+GFrame 里 ms_statusbar 确实存在，但导航页运行时用的是 Amap native 自绘的
+状态条——fl_trip_actionmap 的 6 个块里没有任何一行能控制它的位置。
+框架里另有开关 com.autonavi.eaglet.surfacemng.cfg.Config 的
+sm_support_fill_status_bar（填充系统状态栏）与 sm_support_ui_offset（UI 偏移），
+但 **APK 的 resources.arsc 里根本没有这些资源**（解析 arsc 确认 key 池中无
+sm_support_*），所有开关当前都是 false，框架走不到避让分支。
+
+#### 最终改法：WindowInsets 统一避让
+
+不再逐页硬编码顶边（package_chrome.py 的 TARGETS 置空）。改为
+CardeskFullscreenHelper 在非全屏时给 content 同时加**顶部**系统状态栏 padding
+（原本只有底部导航栏）：
+
+    int status = insets.getInsets(WindowInsets.Type.statusBars()).top;
+    int top = fullscreen ? 0 : status;
+
+整个高德地图面（含 native 自绘的导航页状态条）整体下移一个状态栏高度，
+主界面 / 巡航 / 导航中三个界面一次到位，不用再逐页打补丁。

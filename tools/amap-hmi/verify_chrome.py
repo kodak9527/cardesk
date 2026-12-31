@@ -10,7 +10,10 @@ with ZipFile(BASE) as base, ZipFile(apk) as result:
     files = {n for n in base.namelist() if not n.startswith("META-INF/")}
     assert files == {n for n in result.namelist() if not n.startswith("META-INF/")}
     changed = {n for n in files if result.getinfo(n).CRC != base.getinfo(n).CRC}
-    assert changed == {"classes.dex", "classes2.dex", RESOURCE}, changed
+    expected = {"classes.dex", "classes2.dex"}
+    if adjust(base.read(RESOURCE)) != base.read(RESOURCE):
+        expected.add(RESOURCE)
+    assert changed == expected, changed
     assert result.read(RESOURCE) == adjust(base.read(RESOURCE))
     for dex in ["classes.dex", "classes2.dex"]:
         data = result.read(dex)

@@ -28,11 +28,20 @@ INSET_61, INSET_0 = 0x2020003D, 0x20200000
 NAME_BLOCK, NAME_POOL = 0x821A9E, 0x825D76
 
 # (page name, block offset, view name, expected current positionTop)
-# The car's own notification bar owns the top strip of the main screen, so the
-# map pages must keep their status bar below it.  The nav page pins the status
-# bar inside fl_div_status, which still sits flush against the top edge, and
-# the route/rescue pages carry the status bar itself flush.
-TARGETS = [
+# Kept for reference only - these per-page offsets are NOT applied any more.
+#
+# They were an attempt to push the top-right status capsule below the car's
+# notification bar by rewriting the compiled GFrame layout.  Two findings made
+# that the wrong tool:
+#   1. The navigation page draws its own two line status capsule from native
+#      code.  It is not a GFrame view: ms_statusbar / fl_div_status /
+#      fl_group_up of fl_trip_actionmap accept no layout change at all
+#      (verified on the car by rewriting them in the live library).
+#   2. Rewriting one page at a time only moves the symptom, it never removes
+#      the overlap with the system bar.
+# The status bar is now avoided for the whole map surface through the window
+# insets (see CardeskFullscreenHelper), which covers every page at once.
+REFERENCE_TARGETS = [
     ("fl_mainscreen_actionmap", 0x312477, "fl_group_up", INSET_24),
     ("fl_search_actionmap_default", 0xE6BE67, "ms_statusbar", INSET_24),
     ("fl_trip_actionmap_naviend", 0x9AE10E, "ms_statusbar", INSET_24),
@@ -41,6 +50,8 @@ TARGETS = [
     ("fl_trip_actionmap_route", 0xDDAF71, "ms_statusbar", INSET_0),
     ("fl_road_rescue", 0xB13E94, "ms_statusbar", INSET_0),
 ]
+
+TARGETS = []
 
 
 def load_names(data):
