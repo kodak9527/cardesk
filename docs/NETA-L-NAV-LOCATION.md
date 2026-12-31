@@ -477,17 +477,14 @@ libcmb_Common.so 的 0x821A9E 处有一块 GFrame 名字块：4269 个控件名�
 补丁器现在按"页面名 + 控件名"定位，并强制校验原值必须与预期一致，
 不符就报错退出——不会再出现"改到别的控件却没人发现"。
 
-### 装车快迭代回路
+### 2026-12-31 历史实验（已停用）
 
-车机上应用把原生库解压在 /data/app/.../lib/arm/，直接替换那一份 .so 即可生效，
-不用每次推 143MB 的 APK。实测：替换后 md5 变化，重启应用后仍是补丁后的版本
-（PackageManager 不会重新解包）。定位守卫因此可以在车上逐项验证。
+当时直接替换车上解压的资源文件，只确认了文件摘要变化。现用流程只安装验签后的完整
+高德 APK，核对安装后的摘要和主屏截图。布局变更与定位守护相互独立。
 
-### 更正：导航页的胶囊不是 GFrame 视图，改布局改不动（2026-12-31 实车复验）
+### 导航页的六组对照实验
 
-上一节"导航页要改 fl_div_status"的结论不成立。在车机上做了 6 组对照实验，
-每组都改完 .so、重启高德、截图比对，结论是**导航页的胶囊不接受任何 GFrame
-属性改动**：
+下列六组实验均未改变导航页胶囊的位置。实验没有覆盖独立的 TbtPackage 布局。
 
 | 实验 | 改动 | 结果 |
 |---|---|---|
@@ -513,16 +510,15 @@ libcmb_Common.so 的 0x821A9E 处有一块 GFrame 名字块：4269 个控件名�
 - 所以"胶囊与通知栏重合"的实质是：**高德自己画的那一行压在系统状态栏上**，
   两行挤进同一个深色圆角背景里，看起来像一条。
 
-#### 为什么 GFrame 管不到它
+#### 当时的分析范围
 
-GFrame 里 ms_statusbar 确实存在，但导航页运行时用的是 Amap native 自绘的
-状态条——fl_trip_actionmap 的 6 个块里没有任何一行能控制它的位置。
+单凭 Common 中几处改动未生效，无法判定运行时使用的具体布局。
 框架里另有开关 com.autonavi.eaglet.surfacemng.cfg.Config 的
 sm_support_fill_status_bar（填充系统状态栏）与 sm_support_ui_offset（UI 偏移），
 但 **APK 的 resources.arsc 里根本没有这些资源**（解析 arsc 确认 key 池中无
 sm_support_*），所有开关当前都是 false，框架走不到避让分支。
 
-#### 最终改法：WindowInsets 统一避让
+#### 已撤回的整体下移方案
 
 不再逐页硬编码顶边（package_chrome.py 的 TARGETS 置空）。改为
 CardeskFullscreenHelper 在非全屏时给 content 同时加**顶部**系统状态栏 padding
@@ -531,8 +527,9 @@ CardeskFullscreenHelper 在非全屏时给 content 同时加**顶部**系统状�
     int status = insets.getInsets(WindowInsets.Type.statusBars()).top;
     int top = fullscreen ? 0 : status;
 
-整个高德地图面（含 native 自绘的导航页状态条）整体下移一个状态栏高度，
-主界面 / 巡航 / 导航中三个界面一次到位，不用再逐页打补丁。
+这会让地图和左上搜索区一起下移，顶部出现独立色带。随后只撤掉顶部 padding，
+仍保留空的 TARGETS，导致主页信息条重新与系统栏重叠。
+2027-01-01 恢复右侧局部布局调整，实车结果见 [系统栏与右上信息条](amap-chrome-statusbar.md)。
 
 ### navcheck 新版装车验证（2026-12-31）
 

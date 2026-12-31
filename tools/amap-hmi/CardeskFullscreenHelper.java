@@ -79,18 +79,14 @@ public final class CardeskFullscreenHelper {
             View content = activity.findViewById(android.R.id.content);
             final int originalBottom = content.getPaddingBottom();
             content.setOnApplyWindowInsetsListener((view, insets) -> {
-                int status = Build.VERSION.SDK_INT >= 30
-                        ? insets.getInsets(WindowInsets.Type.statusBars()).top
-                        : insets.getSystemWindowInsetTop();
                 int dock = Build.VERSION.SDK_INT >= 30
                         ? insets.getInsets(WindowInsets.Type.navigationBars()).bottom
                         : insets.getSystemWindowInsetBottom();
-                int top = fullscreen ? 0 : status;
+                // Draw the map under the status bar. Only GFrame's right-hand controls need clearance.
                 int bottom = originalBottom + (fullscreen ? 0 : dock);
-                if (view.getPaddingTop() != top || view.getPaddingBottom() != bottom) {
-                    view.setPadding(view.getPaddingLeft(), top, view.getPaddingRight(), bottom);
-                    Log.i(TAG, "insets applied top=" + top + " bottom=" + bottom
-                            + " statusInset=" + status + " navInset=" + dock);
+                if (view.getPaddingTop() != 0 || view.getPaddingBottom() != bottom) {
+                    view.setPadding(view.getPaddingLeft(), 0, view.getPaddingRight(), bottom);
+                    Log.i(TAG, "insets applied top=0 bottom=" + bottom + " navInset=" + dock);
                 }
                 return insets;
             });
